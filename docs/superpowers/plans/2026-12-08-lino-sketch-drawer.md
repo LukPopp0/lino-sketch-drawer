@@ -6,13 +6,13 @@
 
 **Architecture:** Svelte UI in the main thread; an OpenCV.js pipeline in a Web Worker turns the photo into label maps and masks; pure TypeScript modules turn masks into a vector model in millimeters (`SketchDoc`), which the preview, the SVG writer and the PDF writer all consume.
 
-**Tech Stack:** TypeScript 5, Vite 8, Svelte 5, `@techstark/opencv-js` 5.0.0-release.1, jsPDF 4, Vitest 5, Playwright 1.65, ESLint (typescript-eslint flat config), svelte-check.
+**Tech Stack:** TypeScript 6, Vite 8, Svelte 5, `@techstark/opencv-js` 5.0.0-release.1, jsPDF 4, Vitest 5, Playwright 1.65, ESLint (typescript-eslint flat config), svelte-check.
 
 **Spec:** `docs/superpowers/specs/2026-12-08-lino-sketch-drawer-design.md`
 
 ## Global Constraints
 
-- Static files only, served from `https://lukpopp0.github.io/lino-sketch-drawer/` (Vite `base: '/lino-sketch-drawer/'`).
+- Static files only, served from `http://lukpopp.com/lino-sketch-drawer/ (custom domain; lukpopp0.github.io redirects)` (Vite `base: '/lino-sketch-drawer/'`).
 - Photos never leave the device; no network calls except loading the app's own assets.
 - All carving limits and output sizes in millimeters; working resolution 10 px/mm, long side capped at 2400 px.
 - Defaults: mode `bw`, print width 150 mm, detail 50, 4 shades, hatch angle 45, cross angle 90, min line/gap 0.8 mm, min area 2 mm2, outlines on, mirror off, 3 colors, paper `#ffffff`, color export `separate`.
@@ -352,5 +352,5 @@ Layout per the spec's UI section: left panel in decision order (Open photo, mode
 
 ## Done criteria
 
-- All tasks merged to `main`, CI green, site live at `https://lukpopp0.github.io/lino-sketch-drawer/`.
+- All tasks merged to `main`, CI green, site live at `http://lukpopp.com/lino-sketch-drawer/ (custom domain; lukpopp0.github.io redirects)`.
 - Idea issues filed for: editing tools on the sketch, more hatch styles (contour-following, wavy), hatching in color layers, PNG export.
