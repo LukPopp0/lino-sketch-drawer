@@ -1,0 +1,127 @@
+import type { CV } from './cv';
+import type { LabelMap } from '../model/mask';
+
+/** Odd ellipse kernel size for a feature size in px; 1 means no morphology. */
+function kernelSize(minFeaturePx: number): number {
+  const k = Math.max(1, Math.round(minFeaturePx));
+  return k % 2 === 0 ? k + 1 : k;
+}
+
+/**
+ * Morphological open+close per label, then absorbs components smaller than
+ * minAreaPx into their most common neighbouring label.
+ */
+export function cleanupLabels(
+  cv: CV,
+  labels: LabelMap,
+  minFeaturePx: number,
+  minAreaPx: number,
+): LabelMap {
+  const { width, height, count } = labels;
+  const n = width * height;
+  const data = Uint8Array.from(labels.data);
+
+  const k = kernelSize(minFeaturePx);
+  if (k > 1) {
+    const claims = new Uint8Array(n);
+    const claimer = new Uint8Array(n);
+    const kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(k, k));
+    try {
+      for (let label = 0; label < count; label++) {
+        const mask = new cv.Mat(height, width, cv.CV_8UC1);
+        const tmp = new cv.Mat();
+        try {
+          for (let i = 0; i < n; i++) mask.data[i] = labels.data[i] === label ? 255 : 0;
+          cv.morphologyEx(mask, tmp, cv.MORPH_OPEN, kernel);
+          cv.morphologyEx(tmp, mask, cv.MORPH_CLOSE, kernel);
+          for (let i = 0; i < n; i++) {
+            if (mask.data[i]) {
+              claims[i]++;
+              claimer[i] = label;
+            }
+          }
+        } finally {
+          mask.delete();
+          tmp.delete();
+        }
+      }
+    } finally {
+      kernel.delete();
+    }
+    // Tie-break: a pixel claimed by exactly one label takes it; unclaimed or
+    // multiply claimed pixels keep their original label.
+    for (let i = 0; i < n; i++) if (claims[i] === 1) data[i] = claimer[i];
+  }
+
+  if (minAreaPx > 0) absorbSmallComponents(cv, data, width, height, count, minAreaPx);
+  return { width, height, data, count };
+}
+
+/** Rewrites `data` in place. */
+function absorbSmallComponents(
+  cv: CV,
+  data: Uint8Array,
+  width: number,
+  height: number,
+  count: number,
+  minAreaPx: number,
+): void {
+  const n = width * height;
+  for (let label = 0; label < count; label++) {
+    const snapshot = Uint8Array.from(data);
+    const mask = new cv.Mat(height, width, cv.CV_8UC1);
+    const comp = new cv.Mat();
+    const stats = new cv.Mat();
+    const centroids = new cv.Mat();
+    try {
+      for (let i = 0; i < n; i++) mask.data[i] = snapshot[i] === label ? 255 : 0;
+      const num = cv.connectedComponentsWithStats(mask, comp, stats, centroids, 8);
+      const cc = comp.data32S as Int32Array;
+      const st = stats.data32S as Int32Array;
+      const ring = new Map<number, Map<number, number>>();
+      for (let c = 1; c < num; c++) if (st[c * 5 + 4] < minAreaPx) ring.set(c, new Map());
+      if (ring.size === 0) continue;
+
+      // Count labels on the 8-neighbour ring of each small component.
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const votes = ring.get(cc[y * width + x]);
+          if (!votes) continue;
+          const c = cc[y * width + x];
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = x + dx;
+              const ny = y + dy;
+              if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+              const q = ny * width + nx;
+              if (cc[q] === c) continue;
+              votes.set(snapshot[q], (votes.get(snapshot[q]) ?? 0) + 1);
+            }
+          }
+        }
+      }
+      // Most common ring label; ties go to the lowest (darkest) label.
+      const target = new Map<number, number>();
+      for (const [c, votes] of ring) {
+        let best = -1;
+        let bestN = 0;
+        for (const [l, v] of votes) {
+          if (v > bestN || (v === bestN && l < best)) {
+            best = l;
+            bestN = v;
+          }
+        }
+        if (best >= 0) target.set(c, best);
+      }
+      for (let i = 0; i < n; i++) {
+        const t = target.get(cc[i]);
+        if (t !== undefined) data[i] = t;
+      }
+    } finally {
+      mask.delete();
+      comp.delete();
+      stats.delete();
+      centroids.delete();
+    }
+  }
+}
