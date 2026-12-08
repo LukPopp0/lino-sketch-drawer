@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getCv } from '../helpers/cv';
 import { colorLayerMasks, segmentsToStrokes, traceFills, traceOutlines } from '../../src/pipeline/trace';
+import type { Pt } from '../../src/model/vector';
 import { maskArea, type LabelMap, type Mask } from '../../src/model/mask';
 
 function squareMask(): Mask {
@@ -21,25 +22,78 @@ function threeInkLabels(): LabelMap {
   return { width: w, height: h, data, count: 4 };
 }
 
+function bbox(ring: Pt[]) {
+  const xs = ring.map((p) => p[0]);
+  const ys = ring.map((p) => p[1]);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+function fillRect(m: Mask, x0: number, y0: number, x1: number, y1: number, v: number) {
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m.data[y * m.width + x] = v;
+}
+
 describe('traceFills', () => {
   it('returns one shape with outer ring and hole in mm', async () => {
     const cv = await getCv();
     const shapes = traceFills(cv, squareMask(), 10, 0.5);
     expect(shapes).toHaveLength(1);
     expect(shapes[0].rings).toHaveLength(2);
-    const xs = shapes[0].rings[0].map((p) => p[0]);
-    const ys = shapes[0].rings[0].map((p) => p[1]);
-    expect(Math.abs(Math.max(...xs) - Math.min(...xs) - 6)).toBeLessThan(0.2);
-    expect(Math.abs(Math.max(...ys) - Math.min(...ys) - 6)).toBeLessThan(0.2);
+    const o = bbox(shapes[0].rings[0]);
+    expect(Math.abs(o.x1 - o.x0 - 6)).toBeLessThan(0.2);
+    expect(Math.abs(o.y1 - o.y0 - 6)).toBeLessThan(0.2);
+  });
+
+  it('attaches holes to the right outer ring and makes islands their own shapes', async () => {
+    const cv = await getCv();
+    const m: Mask = { width: 100, height: 100, data: new Uint8Array(10000) };
+    fillRect(m, 10, 10, 60, 60, 1); // outer A (5 mm)
+    fillRect(m, 20, 20, 40, 40, 0); // hole in A (about 2 mm)
+    fillRect(m, 27, 27, 33, 33, 1); // island inside the hole
+    fillRect(m, 70, 10, 90, 30, 1); // outer B, no hole
+    const shapes = traceFills(cv, m, 10, 0.5);
+    expect(shapes.map((s) => s.rings.length).sort()).toEqual([1, 1, 2]);
+    const withHole = shapes.find((s) => s.rings.length === 2)!;
+    const outer = bbox(withHole.rings[0]);
+    expect(outer.x0).toBeCloseTo(1, 0);
+    expect(outer.x1 - outer.x0).toBeCloseTo(4.9, 0);
+    const hole = bbox(withHole.rings[1]);
+    expect(Math.abs(hole.x1 - hole.x0 - 2)).toBeLessThan(0.2);
+    expect(Math.abs(hole.y1 - hole.y0 - 2)).toBeLessThan(0.2);
+    expect(hole.x0).toBeGreaterThan(outer.x0);
+    expect(hole.x1).toBeLessThan(outer.x1);
+    expect(hole.y0).toBeGreaterThan(outer.y0);
+    expect(hole.y1).toBeLessThan(outer.y1);
+    const singles = shapes.filter((s) => s.rings.length === 1).map((s) => bbox(s.rings[0]));
+    const widths = singles.map((b) => Math.round((b.x1 - b.x0) * 10) / 10).sort((a, b) => a - b);
+    expect(widths[0]).toBeCloseTo(0.5, 0); // island
+    expect(widths[1]).toBeCloseTo(1.9, 0); // outer B
   });
 });
 
 describe('traceOutlines', () => {
-  it('emits closed strokes for every label except the skipped one', async () => {
+  function twoRegionLabels(): LabelMap {
+    const w = 20;
+    const h = 10;
+    const data = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 10; x < w; x++) data[y * w + x] = 1;
+    return { width: w, height: h, data, count: 2 };
+  }
+
+  it('skips the given label and traces the rest in mm', async () => {
     const cv = await getCv();
-    const lines = traceOutlines(cv, threeInkLabels(), 0, 10, 0.4, 0.5);
-    expect(lines).toHaveLength(3);
-    expect(lines.every((l) => l.closed && l.widthMm === 0.4)).toBe(true);
+    const lines = traceOutlines(cv, twoRegionLabels(), 0, 10, 0.4, 0.5);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ kind: 'stroke', closed: true, widthMm: 0.4 });
+    const b = bbox(lines[0].points);
+    expect(b.x0).toBeCloseTo(1, 5);
+    expect(b.x1).toBeCloseTo(1.9, 5);
+    expect(b.y0).toBeCloseTo(0, 5);
+    expect(b.y1).toBeCloseTo(0.9, 5);
+  });
+
+  it('traces every label when the skipped label does not exist', async () => {
+    const cv = await getCv();
+    expect(traceOutlines(cv, twoRegionLabels(), -1, 10, 0.4, 0.5)).toHaveLength(2);
   });
 });
 

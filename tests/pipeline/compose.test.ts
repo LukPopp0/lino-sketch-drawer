@@ -33,4 +33,14 @@ describe('composeDoc', () => {
     expect(doc.marks[0].widthMm).toBe(0.3);
     expect(doc.marks[7].points).toEqual([[106, 53], [106, 59]]);
   });
+
+  it('mirrors marks too, keeps height and passes empty through', () => {
+    const l = { ...layer(), empty: true };
+    const doc = composeDoc({ widthMm: 100, heightMm: 50, layers: [l], mirror: true, registration: true });
+    expect(doc.heightMm).toBe(50);
+    expect(doc.layers[0].empty).toBe(true);
+    expect(doc.marks).toHaveLength(8);
+    expect(doc.marks[0].points).toEqual([[109, -6], [103, -6]]);
+    expect(doc.marks[7].points).toEqual([[-6, 53], [-6, 59]]);
+  });
 });
