@@ -18,12 +18,19 @@ export function normalizeThresholds(input: number[]): number[] {
 function quantileThresholds(hist: Uint32Array, total: number, shades: number): number[] {
   const out: number[] = [];
   for (let i = 1; i < shades; i++) {
-    // smallest g with (count of pixels with gray < g) * shades >= i * total
+    // Ceiling choice: smallest g with (count of pixels with gray < g) * shades >= i * total.
+    const target = i * total;
     let below = 0;
     let g = 0;
-    while (g < 255 && below * shades < i * total) {
+    while (g < 255 && below * shades < target) {
       below += hist[g];
       g++;
+    }
+    // Snap to the nearer side of a dominant bin: threshold g-1 instead of g
+    // when its cumulative count is closer to the target.
+    if (g > 1 && below * shades >= target) {
+      const prev = below - hist[g - 1];
+      if (target - prev * shades < below * shades - target) g--;
     }
     out.push(g);
   }

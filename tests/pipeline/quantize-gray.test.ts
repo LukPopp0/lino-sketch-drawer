@@ -76,4 +76,24 @@ describe('quantizeGray', () => {
     }
     for (const l of [0, 1, 2]) expect(dark.has(l)).toBe(true);
   });
+
+  it('keeps a dominant near-white background in the lightest band', () => {
+    const w = 500;
+    const h = 50;
+    for (const [shades, bgPct, want] of [
+      [2, 60, 1],
+      [2, 90, 1],
+      [3, 60, 2],
+    ] as const) {
+      const edge = (w * bgPct) / 100;
+      const img = makeImage(w, h, (x) => {
+        const v = x < w - edge ? Math.round((x / (w - edge - 1)) * 200) : 250;
+        return [v, v, v, 255];
+      });
+      const { labels } = run(img, shades, null);
+      for (let y = 0; y < h; y++) {
+        for (let x = w - edge + 10; x < w; x++) expect(labels.data[y * w + x]).toBe(want);
+      }
+    }
+  });
 });

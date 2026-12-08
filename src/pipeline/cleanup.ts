@@ -50,7 +50,7 @@ function dilate(cv: CV, bits: Uint8Array, w: number, h: number, r: number): Uint
 }
 
 /** Largest kernel handled by the direct (ellipse morphologyEx) path. */
-const DIRECT_MAX_KERNEL = 11;
+const DIRECT_MAX_KERNEL = 7; // measured crossover on noisy 2400x1600, 8 labels: k=7 direct wins, k=9 distance wins
 
 /** Open then close with an ellipse kernel via cv.morphologyEx. Cost grows with k. */
 function openCloseDirect(cv: CV, bits: Uint8Array, w: number, h: number, k: number): Uint8Array {
