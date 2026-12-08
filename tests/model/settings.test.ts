@@ -47,6 +47,15 @@ describe('clampSettings', () => {
     expect(clampSettings({ color: { order: [0, 0, 1] } }).color.order).toEqual([0, 1, 2]);
     expect(clampSettings({ color: { count: 2, order: [2, 0, 1] } }).color.order).toEqual([0, 1]);
   });
+  it('sorts thresholds and rejects duplicates', () => {
+    expect(clampSettings({ bw: { thresholds: [200, 10, 100] } }).bw.thresholds).toEqual([10, 100, 200]);
+    expect(clampSettings({ bw: { thresholds: [200, 10, 10] } }).bw.thresholds).toBeNull();
+  });
+  it('caps shade width at spacing', () => {
+    const s = clampSettings({ bw: { shadeSettings: [{ spacingMm: 0.5, widthMm: 5 }] } });
+    expect(s.bw.shadeSettings[0].spacingMm).toBe(0.5);
+    expect(s.bw.shadeSettings[0].widthMm).toBe(0.5);
+  });
   it('defaults cannot be mutated', () => {
     expect(Object.isFrozen(DEFAULT_SETTINGS)).toBe(true);
     expect(Object.isFrozen(DEFAULT_SETTINGS.bw.shadeSettings[0])).toBe(true);

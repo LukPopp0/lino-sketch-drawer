@@ -16,6 +16,10 @@ describe('color', () => {
     expect(hexToRgb('#b0412e')).toEqual([176, 65, 46]);
     for (const x of ['#b0412e', '#000000', '#ffffff', '#0a0b0c']) expect(rgbToHex(hexToRgb(x))).toBe(x);
   });
+  it('hexToRgb rejects invalid input', () => {
+    expect(() => hexToRgb('#abc')).toThrow('Invalid hex color: #abc');
+    expect(() => hexToRgb('b0412e')).toThrow();
+  });
   it('deltaE', () => {
     expect(deltaE([50, 0, 0], [50, 3, 4])).toBe(5);
     expect(deltaE(rgbToLab([10, 20, 30]), rgbToLab([10, 20, 30]))).toBe(0);
