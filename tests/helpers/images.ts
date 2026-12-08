@@ -33,7 +33,7 @@ export function shapesImage(w: number, h: number): ImageData {
 
 /** Three vertical bands: white, #b0412e, #2b3a55. */
 export function threeAreasImage(w: number, h: number): ImageData {
-  return make(w, h, (x) => {
+  return makeImage(w, h, (x) => {
     const t = x / w;
     if (t < 1 / 3) return [255, 255, 255, 255];
     if (t < 2 / 3) return [176, 65, 46, 255];
