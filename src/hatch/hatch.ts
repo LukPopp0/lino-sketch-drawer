@@ -50,6 +50,9 @@ export function hatchMask(mask: Mask, opts: HatchOpts): Segment[] {
   const maxX = width - 1;
   const maxY = height - 1;
 
+  // Index-based walk avoids float accumulation of t.
+  const steps = Math.floor((tMax - tMin) / STEP);
+
   for (let k = kMin; k <= kMax; k++) {
     const bx = k * spacingPx * nx;
     const by = k * spacingPx * ny;
@@ -58,8 +61,6 @@ export function hatchMask(mask: Mask, opts: HatchOpts): Segment[] {
     let sy = 0;
     let ex = 0;
     let ey = 0;
-    // Index-based walk avoids float accumulation of t.
-    const steps = Math.floor((tMax - tMin) / STEP);
     for (let i = 0; i <= steps + 1; i++) {
       let inside = false;
       let px = 0;

@@ -48,6 +48,28 @@ describe('hatchMask', () => {
     expect(new Set([...l, ...r])).toEqual(f);
   });
 
+  it('places every line exactly on the global grid', () => {
+    const a = (45 * Math.PI) / 180;
+    const segs = hatchMask(full(100, 100), { angleDeg: 45, spacingPx: 7, minLenPx: 1 });
+    expect(segs.length).toBeGreaterThan(0);
+    for (const s of segs) {
+      const off = (s[0][0] * -Math.sin(a) + s[0][1] * Math.cos(a)) / 7;
+      expect(Math.abs(off - Math.round(off))).toBeLessThan(1e-6);
+    }
+  });
+
+  it('clips a line to the inside square', () => {
+    const m = makeMask(100, 100, (x, y) => x >= 20 && x < 30 && y >= 20 && y < 30);
+    const segs = hatchMask(m, { angleDeg: 0, spacingPx: 10, minLenPx: 1 });
+    expect(segs).toHaveLength(1);
+    const [p0, p1] = segs[0];
+    expect(p0[1]).toBeCloseTo(20, 6);
+    expect(p1[1]).toBeCloseTo(20, 6);
+    // samples are rounded to pixels, so 19.5 and 29.0 are the first and last inside samples
+    expect(Math.abs(p0[0] - 20)).toBeLessThanOrEqual(0.5);
+    expect(p1[0]).toBeCloseTo(29, 6);
+  });
+
   it('drops runs shorter than minLenPx', () => {
     const m = makeMask(50, 50, (x, y) => x >= 20 && x < 23 && y >= 20 && y < 23);
     expect(hatchMask(m, { angleDeg: 0, spacingPx: 1, minLenPx: 5 })).toEqual([]);
@@ -70,5 +92,20 @@ describe('crossHatch', () => {
       crossAngleDeg: 90,
     });
     expect(segs).toHaveLength(20);
+  });
+
+  it('uses only the base and cross directions for crossAngleDeg 60', () => {
+    const segs = crossHatch(full(100, 100), {
+      angleDeg: 0,
+      spacingPx: 10,
+      minLenPx: 1,
+      crossAngleDeg: 60,
+    });
+    expect(segs.length).toBeGreaterThan(0);
+    for (const s of segs) {
+      const deg = (Math.atan2(s[1][1] - s[0][1], s[1][0] - s[0][0]) * 180) / Math.PI;
+      const d = Math.abs(deg - 60) < 1e-6 ? 60 : 0;
+      expect(deg).toBeCloseTo(d, 6);
+    }
   });
 });
