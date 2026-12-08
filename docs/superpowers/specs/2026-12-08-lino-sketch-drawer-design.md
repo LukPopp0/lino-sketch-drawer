@@ -17,10 +17,11 @@ person (the owner), but it is built to the same quality as a public tool.
 ## Goals
 
 - Photo in, carvable sketch out, entirely in the browser.
-- Controls: detail level, number of tones or colors, hatching style per
-  tone, line spacing and width, hatch angle, print size.
-- Default: black and white, 4 tones (white, light hatch, dark cross-hatch,
-  solid black).
+- The first choice is the mode: **black and white** (default) or
+  **color**. Everything after depends on it (see "Modes").
+- Controls: detail level, number of shades (B/W) or colors (color),
+  hatching style per shade, line spacing and width, hatch angle, print
+  size.
 - Carvable output: no lines or gaps thinner than a set minimum (mm at the
   chosen print size), no specks smaller than a minimum area.
 - Download as SVG and PDF, at true scale in millimeters.
@@ -67,6 +68,42 @@ person (the owner), but it is built to the same quality as a public tool.
 The owner wanted GitHub Pages hosting without giving up a strong image
 library; option 1 meets both.
 
+## Modes
+
+The mode is picked first; the controls below it change with the mode.
+
+### Black and white
+
+- **Shades:** 2 to 8. 2 = pure black and white (one threshold, no
+  hatching). From 3 up, the extra shades are hatched grays between white
+  (carved away) and solid black. Default: 4 (white, light parallel lines,
+  dark cross-hatch, black).
+- The upper limit of 8 comes from carving: with the minimum line and gap
+  in mm, only a handful of hatch densities still look different. If a
+  print size makes two shades indistinguishable, the UI says so.
+- Per shade: style (parallel lines / cross-hatch), spacing, line width;
+  defaults derived from the shade's tone. One global hatch angle.
+- Threshold between shades: automatic (equal-count quantiles), each one
+  adjustable.
+
+### Color
+
+- **Colors:** 2 to 6 inks. The paper color (default white) is separate
+  and not counted: areas closest to it are carved away on every block
+  (not printed).
+- **Palette source**, per color:
+  - automatic: k-means in Lab space picks the colors from the photo;
+  - manual: type a hex value or use a color input;
+  - eyedropper: click a point in the photo preview to take its color
+    (averaged over a small area).
+  Automatic fills all swatches first; any swatch can then be overridden
+  by hand or eyedropper, and a "lock" keeps it fixed when the automatic
+  colors are recomputed (e.g. after changing detail).
+- Each pixel is assigned to the nearest palette color (or paper) in Lab
+  space.
+- Layer order (print order) can be changed by dragging swatches.
+- Color layers are flat fills; no hatching in v1.
+
 ## Pipeline
 
 All image work runs in a Web Worker. The UI sends the photo once and then
@@ -82,13 +119,11 @@ affects (cached intermediate results), debounced.
 3. **Simplify (detail level).** Edge-preserving smoothing. Detail slider
    0-100 maps to bilateral filter strength (low detail = large diameter,
    high sigma) plus optional mean-shift filtering for very low detail.
-4. **Quantize.**
-   - B/W mode: grayscale, split into N tone bands (2-6, default 4).
-     Default thresholds: equal-count quantiles of the smoothed image;
-     each threshold is adjustable.
-   - Color mode: k-means in Lab space into N colors (2-6). Palette shown
-     as swatches; each swatch color can be changed (it is the ink color),
-     and the order of layers can be changed.
+4. **Quantize** (see "Modes").
+   - B/W: grayscale, split into N shade bands (2-8) at the thresholds.
+   - Color: palette (automatic k-means with N+1 clusters, one of which is
+     matched to the paper color; manual and eyedropper colors replace
+     clusters), then nearest-color assignment in Lab.
 5. **Clean up.** Per band: morphological open and close with a kernel of
    the minimum feature size, then drop connected regions smaller than the
    minimum area. Dropped pixels go to the neighboring band that surrounds
@@ -138,22 +173,44 @@ affects (cached intermediate results), debounced.
 
 ## UI
 
+The panel is ordered top to bottom as the decisions are made: photo,
+mode, then the mode's own settings, then shared settings, then download.
+
+Black and white:
+
 ```
 +-----------------------------+-----------------------------------+
 | [Open photo]                |                                   |
-| Print width   [150] mm      |            preview                |
-| Detail        [----o----]   |    (sketch / original / overlay)  |
-| Mode          [B/W | Color] |                                   |
-| Tones         [4]           |                                   |
-|   tone 2  [cross v] 2.0 mm  |                                   |
-|   tone 3  [lines v] 3.0 mm  |                                   |
+| Mode    (*) B/W  ( ) Color  |            preview                |
+| -- Black and white -------- |    (sketch / original / overlay)  |
+| Shades        [4]  (2-8)    |                                   |
+|   1 black     solid         |                                   |
+|   2 dark      [cross v] 2.0 |                                   |
+|   3 light     [lines v] 3.0 |                                   |
+|   4 white     carved        |                                   |
 | Hatch angle   [45]          |                                   |
+| -- Shared ----------------- |                                   |
+| Print width   [150] mm      |                                   |
+| Detail        [----o----]   |                                   |
 | Min line/gap  [0.8] mm      |                                   |
 | Min area      [2] mm2       |                                   |
-| Outlines      [x]           |                                   |
-| Mirror        [ ]           |                                   |
+| Outlines [x]   Mirror [ ]   |                                   |
 | [Download SVG] [Download PDF]                                   |
 +-----------------------------+-----------------------------------+
+```
+
+Color (only the mode section differs):
+
+```
+| Mode    ( ) B/W  (*) Color  |
+| -- Color ------------------ |
+| Colors        [3]  (2-6)    |
+| Paper         [#ffffff]     |
+| [Pick automatically]        |
+|   1 [##] #2b3a55  [pick] [lock] [eyedropper]
+|   2 [##] #b0412e  [pick] [lock] [eyedropper]
+|   3 [##] #e0c070  [pick] [lock] [eyedropper]
+| Export layers (*) separate blocks ( ) reduction
 ```
 
 Settings are kept in `localStorage` (not the photo), so the next visit
@@ -185,6 +242,9 @@ starts with the last settings. A "reset to defaults" button restores them.
 ## Calls made without asking (please check)
 
 - Default print width 150 mm, default min line/gap 0.8 mm, min area 2 mm2.
+- B/W: 2-8 shades, default 4. Color: 2-6 inks plus a separate paper
+  color; per-swatch lock so automatic picks do not overwrite chosen
+  colors.
 - Color mode uses flat colors only; hatching is B/W only in v1.
 - Both separate-block and reduction-print layer exports, separate blocks
   as default.
