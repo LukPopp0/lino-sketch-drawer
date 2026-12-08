@@ -42,3 +42,27 @@ export function rgbToLab(rgb: Rgb): Lab {
 export function deltaE(a: Lab, b: Lab): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
+
+function linearToSrgb(v: number): number {
+  const c = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(c * 255)));
+}
+
+function labFInv(t: number): number {
+  const t3 = t * t * t;
+  return t3 > 216 / 24389 ? t3 : (116 * t - 16) / (24389 / 27);
+}
+
+/** CIE Lab to sRGB (D65), inverse of rgbToLab; result clamped to 0..255. */
+export function labToRgb(lab: Lab): Rgb {
+  const fy = (lab[0] + 16) / 116;
+  const fx = fy + lab[1] / 500;
+  const fz = fy - lab[2] / 200;
+  const x = labFInv(fx) * 0.95047;
+  const y = labFInv(fy);
+  const z = labFInv(fz) * 1.08883;
+  const r = 3.2404542 * x - 1.5371385 * y - 0.4985314 * z;
+  const g = -0.969266 * x + 1.8760108 * y + 0.041556 * z;
+  const b = 0.0556434 * x - 0.2040259 * y + 1.0572252 * z;
+  return [linearToSrgb(r), linearToSrgb(g), linearToSrgb(b)];
+}

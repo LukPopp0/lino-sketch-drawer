@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deltaE, hexToRgb, rgbToHex, rgbToLab } from '../../src/model/color';
+import { deltaE, hexToRgb, labToRgb, rgbToHex, rgbToLab } from '../../src/model/color';
 
 describe('color', () => {
   it('rgbToLab white and black', () => {
@@ -19,6 +19,15 @@ describe('color', () => {
   it('hexToRgb rejects invalid input', () => {
     expect(() => hexToRgb('#abc')).toThrow('Invalid hex color: #abc');
     expect(() => hexToRgb('b0412e')).toThrow();
+  });
+  it('labToRgb round-trips rgbToLab and clamps out-of-gamut values', () => {
+    for (const x of ['#b0412e', '#000000', '#ffffff', '#2b3a55', '#00ff00']) {
+      expect(rgbToHex(labToRgb(rgbToLab(hexToRgb(x))))).toBe(x);
+    }
+    for (const v of labToRgb([50, 200, -200])) {
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(255);
+    }
   });
   it('deltaE', () => {
     expect(deltaE([50, 0, 0], [50, 3, 4])).toBe(5);
