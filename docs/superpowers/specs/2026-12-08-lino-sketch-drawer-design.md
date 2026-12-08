@@ -1,7 +1,7 @@
 # Lino Sketch Drawer - Design
 
 Date: 2026-12-08
-Status: waiting for approval
+Status: approved 2026-12-08
 
 ## Intent
 
@@ -118,7 +118,8 @@ affects (cached intermediate results), debounced.
    contrast.
 3. **Simplify (detail level).** Edge-preserving smoothing. Detail slider
    0-100 maps to bilateral filter strength (low detail = large diameter,
-   high sigma) plus optional mean-shift filtering for very low detail.
+   high sigma) plus extra bilateral passes and a median blur for very low
+   detail (OpenCV.js 5.0 has no mean-shift filter).
 4. **Quantize** (see "Modes").
    - B/W: grayscale, split into N shade bands (2-8) at the thresholds.
    - Color: palette (automatic k-means with N+1 clusters, one of which is
@@ -161,8 +162,8 @@ affects (cached intermediate results), debounced.
   layer (Inkscape layer attributes so layers show by name); filled regions
   as `<path>` with `fill-rule="evenodd"`, hatch lines as stroked paths
   with butt caps.
-- **PDF:** generated from the same vector data (library: jsPDF +
-  svg2pdf.js, both client-side). Page size = sketch size + 10 mm margin.
+- **PDF:** generated from the same vector data (drawn directly with
+  jsPDF, client-side). Page size = sketch size + 10 mm margin.
   B/W: one page. Color: one page per layer plus a first page with all
   layers combined.
 - **Color layers:** an export option chooses between
@@ -249,7 +250,7 @@ starts with the last settings. A "reset to defaults" button restores them.
 - Both separate-block and reduction-print layer exports, separate blocks
   as default.
 - Mirror toggle, default off.
-- PDF via jsPDF + svg2pdf.js (new libraries, client-side).
+- PDF via jsPDF (new library, client-side).
 - Settings remembered in localStorage; photos never stored.
 
 ## Left to the builder
