@@ -14,8 +14,18 @@ export function normalizeThresholds(input: number[]): number[] {
   return t;
 }
 
+function evenThresholds(shades: number): number[] {
+  return Array.from({ length: shades - 1 }, (_, j) => Math.round((255 * (j + 1)) / shades));
+}
+
 /** Equal-count quantiles of a 256-bin histogram. */
 function quantileThresholds(hist: Uint32Array, total: number, shades: number): number[] {
+  // One gray value holding a whole band's share (flat or dominant background)
+  // makes quantiles meaningless: space the thresholds evenly instead.
+  let maxBin = 0;
+  for (let g = 0; g < 256; g++) maxBin = Math.max(maxBin, hist[g]);
+  if (maxBin * shades >= total) return evenThresholds(shades);
+
   const out: number[] = [];
   for (let i = 1; i < shades; i++) {
     // smallest g with (count of pixels with gray < g) * shades >= i * total
@@ -27,6 +37,8 @@ function quantileThresholds(hist: Uint32Array, total: number, shades: number): n
     }
     out.push(g);
   }
+  // Safety net: colliding quantiles fall back to even spacing.
+  for (let i = 1; i < out.length; i++) if (out[i] <= out[i - 1]) return evenThresholds(shades);
   return out;
 }
 

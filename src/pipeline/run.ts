@@ -1,9 +1,14 @@
 import type { CV } from './cv';
-import { clampSettings, type Settings, type ShadeSetting } from '../model/settings';
+import { clampSettings, DEFAULT_SETTINGS, type Settings, type ShadeSetting } from '../model/settings';
 import { maskArea, maskFromLabels, type LabelMap } from '../model/mask';
 import type { Layer, SketchDoc } from '../model/vector';
 import { crossHatch, hatchMask } from '../hatch/hatch';
-import { effectiveDarkness, hatchForDarkness, shadeTargetDarkness } from '../hatch/tone';
+import {
+  effectiveDarkness,
+  hatchForDarkness,
+  LOOK_ALIKE_THRESHOLD,
+  shadeTargetDarkness,
+} from '../hatch/tone';
 import { prepare, type Prepared } from './prepare';
 import { quantizeGray } from './quantize-gray';
 import { quantizeColor } from './quantize-color';
@@ -26,11 +31,18 @@ export interface PipelineResult {
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** Replaces the inactive mode's fields by defaults so their changes are ignored. */
+function activeOnly(s: Settings): Settings {
+  return s.mode === 'bw'
+    ? { ...s, color: DEFAULT_SETTINGS.color }
+    : { ...s, bw: DEFAULT_SETTINGS.bw };
+}
+
 /** Earliest stage affected by the change from prev to next; null when nothing changed. */
 export function dirtyFrom(prev: Settings | null, next: Settings): Stage | null {
   if (!prev) return 'prepare';
-  const p = prev;
-  const n = next;
+  const p = activeOnly(prev);
+  const n = activeOnly(next);
   if (
     p.printWidthMm !== n.printWidthMm ||
     p.detail !== n.detail ||
@@ -59,7 +71,6 @@ interface QuantOut {
   labels: LabelMap;
   thresholds: number[] | null;
   palette: string[] | null;
-  empty: boolean[] | null;
 }
 
 function resolveShades(s: Settings): ShadeSetting[] {
@@ -75,7 +86,7 @@ function shadeWarnings(resolved: ShadeSetting[]): string[] {
   const darkness = [1, ...resolved.slice(1, -1).map(effectiveDarkness), 0];
   const out: string[] = [];
   for (let i = 0; i + 1 < darkness.length; i++) {
-    if (Math.abs(darkness[i] - darkness[i + 1]) < 0.08) {
+    if (Math.abs(darkness[i] - darkness[i + 1]) < LOOK_ALIKE_THRESHOLD) {
       out.push(`Shades ${i + 1} and ${i + 2} look alike at this size`);
     }
   }
@@ -149,10 +160,10 @@ export class Pipeline {
     const { rgb } = this.prepared as Prepared;
     if (s.mode === 'bw') {
       const r = quantizeGray(this.cv, rgb, s.bw.shades, s.bw.thresholds);
-      this.quant = { labels: r.labels, thresholds: r.thresholds, palette: null, empty: null };
+      this.quant = { labels: r.labels, thresholds: r.thresholds, palette: null };
     } else {
       const r = quantizeColor(this.cv, rgb, s.color);
-      this.quant = { labels: r.labels, thresholds: null, palette: r.palette, empty: r.empty };
+      this.quant = { labels: r.labels, thresholds: null, palette: r.palette };
     }
   }
 
@@ -178,6 +189,9 @@ export class Pipeline {
     if (s.mode === 'color') {
       const palette = quant.palette as string[];
       const masks = colorLayerMasks(labels, s.color.order, s.color.layerExport);
+      // Derived from the cleaned labels: cleanup may remove an ink quantize found.
+      const present = new Set<number>(labels.data);
+      const empty = palette.map((_, i) => !present.has(i + 1));
       const layers: Layer[] = s.color.order.map((ink, k) => ({
         id: `color-${k + 1}`,
         name: `Color ${k + 1}`,
@@ -189,7 +203,7 @@ export class Pipeline {
         doc: composeDoc({ ...base, layers, registration: true }),
         thresholds: null,
         palette,
-        empty: quant.empty,
+        empty,
         resolvedShades: null,
         warnings: [],
       };

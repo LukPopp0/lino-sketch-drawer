@@ -61,4 +61,28 @@ describe('prepare', () => {
       r.rgb.delete();
     }
   });
+
+  const flatValue = (v: number, over: Partial<typeof base>) => {
+    const r = prepare(cv, solidImage(20, 20, [v, v, v, 255]), { ...base, printWidthMm: 2, ...over });
+    try {
+      return r.rgb.data[0];
+    } finally {
+      r.rgb.delete();
+    }
+  };
+
+  it('contrast pivots on mid gray', () => {
+    expect(Math.abs(flatValue(128, { contrast: 50 }) - 128)).toBeLessThanOrEqual(2);
+    expect(flatValue(200, { contrast: 50 })).toBeGreaterThan(200);
+  });
+
+  it('brightness brightens', () => {
+    expect(flatValue(100, { brightness: 50 })).toBeGreaterThan(100);
+  });
+
+  it('gamma moves mid gray in opposite directions', () => {
+    const up = flatValue(128, { gamma: 2 }) - 128;
+    const down = flatValue(128, { gamma: 0.5 }) - 128;
+    expect(up * down).toBeLessThan(0);
+  });
 });

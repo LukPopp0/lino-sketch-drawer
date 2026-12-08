@@ -37,13 +37,16 @@ export function effectiveDarkness(h: ShadeSetting): number {
     : crossDarkness(h.widthMm, h.spacingMm);
 }
 
+/** Two shades whose effective darkness differs by less than this look alike. */
+export const LOOK_ALIKE_THRESHOLD = 0.08;
+
 /**
  * Returns indices i where the middle shades i and i+1 look alike
  * (|eff(i) - eff(i+1)| < threshold). Expects resolved settings for the
  * middle shades only: callers handle the solid black and white ends and
  * resolve `auto` entries before calling.
  */
-export function indistinguishableShades(settings: ShadeSetting[], threshold = 0.08): number[] {
+export function indistinguishableShades(settings: ShadeSetting[], threshold = LOOK_ALIKE_THRESHOLD): number[] {
   const flagged: number[] = [];
   for (let i = 0; i + 1 < settings.length; i++) {
     if (Math.abs(effectiveDarkness(settings[i]) - effectiveDarkness(settings[i + 1])) < threshold) {
