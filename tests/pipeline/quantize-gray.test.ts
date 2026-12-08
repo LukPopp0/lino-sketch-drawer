@@ -3,7 +3,7 @@ import type { CV } from '../../src/pipeline/cv';
 import { prepare } from '../../src/pipeline/prepare';
 import { normalizeThresholds, quantizeGray } from '../../src/pipeline/quantize-gray';
 import { getCv } from '../helpers/cv';
-import { gradientImage, solidImage } from '../helpers/images';
+import { gradientImage, makeImage, solidImage } from '../helpers/images';
 
 const base = { detail: 100, brightness: 0, contrast: 0, gamma: 1, clahe: false };
 let cv: CV;
@@ -49,5 +49,57 @@ describe('quantizeGray', () => {
     expect(normalizeThresholds([0, 0, 0])).toEqual([1, 2, 3]);
     expect(normalizeThresholds([255, 255, 255])).toEqual([253, 254, 255]);
     expect(normalizeThresholds([100, 90])).toEqual([90, 100]);
+  });
+
+  it('keeps flat bright and dark photos off the all-black band', () => {
+    const bright = run(solidImage(100, 100, [200, 200, 200, 255]), 4, null);
+    expect(new Set(bright.labels.data)).toEqual(new Set([3]));
+    const dark = run(solidImage(100, 100, [64, 64, 64, 255]), 4, null);
+    expect(dark.labels.data.some((v) => v !== 0)).toBe(true);
+  });
+
+  it('survives a dominant background value', () => {
+    const w = 500;
+    const h = 100;
+    const img = makeImage(w, h, (x) => {
+      const v = x < 400 ? 250 : Math.round(((x - 400) / 99) * 200);
+      return [v, v, v, 255];
+    });
+    const { labels } = run(img, 4, null);
+    const dark = new Set<number>();
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const l = labels.data[y * w + x];
+        if (x < 390) expect(l).toBe(3);
+        else if (x >= 410) dark.add(l);
+      }
+    }
+    for (const l of [0, 1, 2]) expect(dark.has(l)).toBe(true);
+  });
+
+  it('keeps a dominant near-white background in the lightest band', () => {
+    const w = 500;
+    const h = 50;
+    for (const [shades, bgPct, want] of [
+      [2, 60, 1],
+      [2, 90, 1],
+      [3, 60, 2],
+      [4, 60, 3],
+    ] as const) {
+      const edge = (w * bgPct) / 100;
+      const img = makeImage(w, h, (x) => {
+        const v = x < w - edge ? Math.round((x / (w - edge - 1)) * 200) : 250;
+        return [v, v, v, 255];
+      });
+      const { labels } = run(img, shades, null);
+      for (let y = 0; y < h; y++) {
+        for (let x = w - edge + 10; x < w; x++) expect(labels.data[y * w + x]).toBe(want);
+      }
+    }
+  });
+
+  it('flat photos with 2 shades', () => {
+    expect(new Set(run(solidImage(50, 50, [200, 200, 200, 255]), 2, null).labels.data)).toEqual(new Set([1]));
+    expect(new Set(run(solidImage(50, 50, [64, 64, 64, 255]), 2, null).labels.data)).toEqual(new Set([0]));
   });
 });

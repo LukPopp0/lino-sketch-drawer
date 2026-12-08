@@ -130,7 +130,7 @@ function resize<T>(v: unknown, n: number, conv: (x: unknown) => T): T[] {
 function thresholds(v: unknown, shades: number): number[] | null {
   if (!Array.isArray(v) || v.length !== shades - 1) return null;
   if (!v.every((x) => typeof x === 'number' && Number.isFinite(x))) return null;
-  const sorted = v.map((x: number) => Math.min(255, Math.max(0, Math.round(x)))).sort((a, b) => a - b);
+  const sorted = v.map((x: number) => Math.min(255, Math.max(1, Math.round(x)))).sort((a, b) => a - b);
   for (let i = 1; i < sorted.length; i++) if (sorted[i] <= sorted[i - 1]) return null;
   return sorted;
 }

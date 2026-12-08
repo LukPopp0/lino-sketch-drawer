@@ -4,8 +4,93 @@ import type { LabelMap } from '../model/mask';
 /** Odd ellipse kernel size for a feature size in px; 1 means no morphology. */
 function kernelSize(minFeaturePx: number): number {
   const k = Math.max(1, Math.round(minFeaturePx));
-  // OpenCV morphology kernels need an odd size so the anchor sits on the centre pixel.
+  // Odd size so the disk (radius (k - 1) / 2) is centred on a pixel.
   return k % 2 === 0 ? k + 1 : k;
+}
+
+/**
+ * Euclidean distance (to the nearest pixel not equal to `where`) for every
+ * pixel equal to `where`, thresholded by `keep`. Runs in linear time, so the
+ * cost does not depend on the radius.
+ */
+function distanceMask(
+  cv: CV,
+  bits: Uint8Array,
+  width: number,
+  height: number,
+  where: 0 | 1,
+  keep: (d: number) => boolean,
+): Uint8Array {
+  const n = width * height;
+  const src = new cv.Mat(height, width, cv.CV_8UC1);
+  const dst = new cv.Mat();
+  try {
+    const sd = src.data;
+    for (let i = 0; i < n; i++) sd[i] = bits[i] === where ? 255 : 0;
+    cv.distanceTransform(src, dst, cv.DIST_L2, cv.DIST_MASK_PRECISE);
+    const dd = dst.data32F; // fetched after the cv call (heap may have grown)
+    const out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) out[i] = keep(dd[i]) ? 1 : 0;
+    return out;
+  } finally {
+    src.delete();
+    dst.delete();
+  }
+}
+
+/** Disk erosion: keep pixels with no background within radius r. */
+function erode(cv: CV, bits: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  return distanceMask(cv, bits, w, h, 1, (d) => d > r);
+}
+
+/** Disk dilation: set pixels with a foreground pixel within radius r. */
+function dilate(cv: CV, bits: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  // Foreground pixels have distance 0 and stay set.
+  return distanceMask(cv, bits, w, h, 0, (d) => d <= r);
+}
+
+/** Largest kernel handled by the direct (ellipse morphologyEx) path. */
+const DIRECT_MAX_KERNEL = 7; // measured crossover on noisy 2400x1600, 8 labels: k=7 direct wins, k=9 distance wins
+
+/** Open then close with an ellipse kernel via cv.morphologyEx. Cost grows with k. */
+function openCloseDirect(cv: CV, bits: Uint8Array, w: number, h: number, k: number): Uint8Array {
+  const n = w * h;
+  const mask = new cv.Mat(h, w, cv.CV_8UC1);
+  const tmp = new cv.Mat();
+  const kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(k, k));
+  try {
+    const md = mask.data;
+    for (let i = 0; i < n; i++) md[i] = bits[i] ? 255 : 0;
+    cv.morphologyEx(mask, tmp, cv.MORPH_OPEN, kernel);
+    cv.morphologyEx(tmp, mask, cv.MORPH_CLOSE, kernel);
+    const out = mask.data; // fetched after the cv calls (heap may have grown)
+    const res = new Uint8Array(n);
+    for (let i = 0; i < n; i++) res[i] = out[i] ? 1 : 0;
+    return res;
+  } finally {
+    mask.delete();
+    tmp.delete();
+    kernel.delete();
+  }
+}
+
+/** Open then close with a disk of radius (k - 1) / 2 via distance transforms (cost independent of k). */
+function openCloseDistance(cv: CV, bits: Uint8Array, w: number, h: number, k: number): Uint8Array {
+  const r = (k - 1) / 2;
+  const opened = dilate(cv, erode(cv, bits, w, h, r), w, h, r);
+  return erode(cv, dilate(cv, opened, w, h, r), w, h, r);
+}
+
+/** Open+close of a 0/1 mask; `method` is for tests, normally chosen by kernel size. */
+export function openClose(
+  cv: CV,
+  bits: Uint8Array,
+  w: number,
+  h: number,
+  k: number,
+  method: 'direct' | 'distance' = k <= DIRECT_MAX_KERNEL ? 'direct' : 'distance',
+): Uint8Array {
+  return method === 'direct' ? openCloseDirect(cv, bits, w, h, k) : openCloseDistance(cv, bits, w, h, k);
 }
 
 /**
@@ -26,32 +111,17 @@ export function cleanupLabels(
   if (k > 1) {
     const claims = new Uint8Array(n);
     const claimer = new Uint8Array(n);
-    const kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(k, k));
-    try {
-      for (let label = 0; label < count; label++) {
-        const mask = new cv.Mat(height, width, cv.CV_8UC1);
-        const tmp = new cv.Mat();
-        try {
-          // Mat.data creates a new view per access: read it once, outside the loops.
-          const src = labels.data;
-          const md = mask.data;
-          for (let i = 0; i < n; i++) md[i] = src[i] === label ? 255 : 0;
-          cv.morphologyEx(mask, tmp, cv.MORPH_OPEN, kernel);
-          cv.morphologyEx(tmp, mask, cv.MORPH_CLOSE, kernel);
-          const out = mask.data;
-          for (let i = 0; i < n; i++) {
-            if (out[i]) {
-              claims[i]++;
-              claimer[i] = label;
-            }
-          }
-        } finally {
-          mask.delete();
-          tmp.delete();
+    const src = labels.data;
+    for (let label = 0; label < count; label++) {
+      const bits = new Uint8Array(n);
+      for (let i = 0; i < n; i++) bits[i] = src[i] === label ? 1 : 0;
+      const closed = openClose(cv, bits, width, height, k);
+      for (let i = 0; i < n; i++) {
+        if (closed[i]) {
+          claims[i]++;
+          claimer[i] = label;
         }
       }
-    } finally {
-      kernel.delete();
     }
     // Tie-break: a pixel claimed by exactly one label takes it; unclaimed or
     // multiply claimed pixels keep their original label.
