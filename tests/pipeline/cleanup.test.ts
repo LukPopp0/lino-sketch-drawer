@@ -54,4 +54,16 @@ describe('cleanupLabels', () => {
     expect(out.data.length).toBe(w * h);
     expect(ms).toBeLessThan(3000);
   });
+
+  it('large kernel stays fast (2400x1600, 8 labels, minFeaturePx 51)', () => {
+    const w = 2400;
+    const h = 1600;
+    const m = map(w, h, 0, 8);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) m.data[y * w + x] = Math.floor(x / 300);
+    for (let i = 0; i < 200; i++) paint(m, (i * 97) % (w - 4), (i * 53) % (h - 4), 2, (i + 3) % 8);
+    const t0 = performance.now();
+    cleanupLabels(cv, m, 51, 50);
+    const ms = performance.now() - t0;
+    expect(ms).toBeLessThan(3000);
+  });
 });

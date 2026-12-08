@@ -27,6 +27,12 @@ function quantileThresholds(hist: Uint32Array, total: number, shades: number): n
     }
     out.push(g);
   }
+  // A dominant gray value makes quantiles collide; fall back to even spacing.
+  for (let i = 1; i < out.length; i++) {
+    if (out[i] <= out[i - 1]) {
+      return Array.from({ length: shades - 1 }, (_, j) => Math.round((255 * (j + 1)) / shades));
+    }
+  }
   return out;
 }
 

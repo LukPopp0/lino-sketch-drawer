@@ -20,18 +20,17 @@ export interface Prepared {
 const MAX_LONG_SIDE_PX = 2400;
 const TARGET_PX_PER_MM = 10;
 
-/** Alpha-composites over white into a packed RGB buffer. */
-function compositeOverWhite(img: ImageData): Uint8Array {
+/** Alpha-composites RGBA over white straight into an RGB Mat buffer. */
+function compositeOverWhite(img: ImageData, m: Mat): void {
   const n = img.width * img.height;
-  const out = new Uint8Array(n * 3);
   const src = img.data;
+  const out = m.data; // fetched once, after allocation
   for (let i = 0; i < n; i++) {
     const a = src[i * 4 + 3] / 255;
     for (let c = 0; c < 3; c++) {
       out[i * 3 + c] = Math.round(src[i * 4 + c] * a + 255 * (1 - a));
     }
   }
-  return out;
 }
 
 /** Returns the output of fn(m), freeing the input Mat (and the output on failure). */
@@ -60,13 +59,15 @@ export function prepare(cv: CV, img: ImageData, p: PrepareParams): Prepared {
   let m: Mat | null = new cv.Mat(img.height, img.width, cv.CV_8UC3);
   const temps: { delete(): void }[] = [];
   try {
-    m.data.set(compositeOverWhite(img));
+    compositeOverWhite(img, m);
 
     const interp = scale < 1 ? cv.INTER_AREA : cv.INTER_LINEAR;
     m = step(cv, m, (s, d) => cv.resize(s, d, new cv.Size(outW, outH), 0, 0, interp));
 
-    // brightness / contrast
-    m = step(cv, m, (s, d) => s.convertTo(d, -1, 1 + p.contrast / 100, p.brightness * 1.28));
+    // brightness / contrast (contrast pivots on mid gray)
+    const alpha = 1 + p.contrast / 100;
+    const beta = 128 * (1 - alpha) + p.brightness * 1.28;
+    m = step(cv, m, (s, d) => s.convertTo(d, -1, alpha, beta));
 
     // gamma
     if (p.gamma !== 1) {
