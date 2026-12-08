@@ -2,8 +2,8 @@ export type Rgb = [number, number, number];
 export type Lab = [number, number, number];
 
 export function hexToRgb(hex: string): Rgb {
-  const h = hex.replace(/^#/, '');
-  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`Invalid hex color: ${hex}`);
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
 }
 
 export function rgbToHex(rgb: Rgb): string {

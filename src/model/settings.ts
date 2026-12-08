@@ -108,10 +108,11 @@ function hex(v: unknown, def: string): string {
 function shade(v: unknown): ShadeSetting {
   const o = isObj(v) ? v : {};
   const d = DEFAULT_SHADE;
+  const spacingMm = num(o.spacingMm, 0.1, 50, d.spacingMm);
   return {
     style: o.style === 'parallel' || o.style === 'cross' ? o.style : d.style,
-    spacingMm: num(o.spacingMm, 0.1, 50, d.spacingMm),
-    widthMm: num(o.widthMm, 0.1, 20, d.widthMm),
+    spacingMm,
+    widthMm: Math.min(spacingMm, num(o.widthMm, 0.1, 20, d.widthMm)),
     auto: bool(o.auto, d.auto),
   };
 }
@@ -129,7 +130,9 @@ function resize<T>(v: unknown, n: number, conv: (x: unknown) => T): T[] {
 function thresholds(v: unknown, shades: number): number[] | null {
   if (!Array.isArray(v) || v.length !== shades - 1) return null;
   if (!v.every((x) => typeof x === 'number' && Number.isFinite(x))) return null;
-  return v.map((x: number) => Math.min(255, Math.max(0, x)));
+  const sorted = v.map((x: number) => Math.min(255, Math.max(0, Math.round(x)))).sort((a, b) => a - b);
+  for (let i = 1; i < sorted.length; i++) if (sorted[i] <= sorted[i - 1]) return null;
+  return sorted;
 }
 
 function order(v: unknown, count: number): number[] {
