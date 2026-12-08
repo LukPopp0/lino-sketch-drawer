@@ -49,6 +49,50 @@ function dilate(cv: CV, bits: Uint8Array, w: number, h: number, r: number): Uint
   return distanceMask(cv, bits, w, h, 0, (d) => d <= r);
 }
 
+/** Largest kernel handled by the direct (ellipse morphologyEx) path. */
+const DIRECT_MAX_KERNEL = 11;
+
+/** Open then close with an ellipse kernel via cv.morphologyEx. Cost grows with k. */
+function openCloseDirect(cv: CV, bits: Uint8Array, w: number, h: number, k: number): Uint8Array {
+  const n = w * h;
+  const mask = new cv.Mat(h, w, cv.CV_8UC1);
+  const tmp = new cv.Mat();
+  const kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(k, k));
+  try {
+    const md = mask.data;
+    for (let i = 0; i < n; i++) md[i] = bits[i] ? 255 : 0;
+    cv.morphologyEx(mask, tmp, cv.MORPH_OPEN, kernel);
+    cv.morphologyEx(tmp, mask, cv.MORPH_CLOSE, kernel);
+    const out = mask.data; // fetched after the cv calls (heap may have grown)
+    const res = new Uint8Array(n);
+    for (let i = 0; i < n; i++) res[i] = out[i] ? 1 : 0;
+    return res;
+  } finally {
+    mask.delete();
+    tmp.delete();
+    kernel.delete();
+  }
+}
+
+/** Open then close with a disk of radius (k - 1) / 2 via distance transforms (cost independent of k). */
+function openCloseDistance(cv: CV, bits: Uint8Array, w: number, h: number, k: number): Uint8Array {
+  const r = (k - 1) / 2;
+  const opened = dilate(cv, erode(cv, bits, w, h, r), w, h, r);
+  return erode(cv, dilate(cv, opened, w, h, r), w, h, r);
+}
+
+/** Open+close of a 0/1 mask; `method` is for tests, normally chosen by kernel size. */
+export function openClose(
+  cv: CV,
+  bits: Uint8Array,
+  w: number,
+  h: number,
+  k: number,
+  method: 'direct' | 'distance' = k <= DIRECT_MAX_KERNEL ? 'direct' : 'distance',
+): Uint8Array {
+  return method === 'direct' ? openCloseDirect(cv, bits, w, h, k) : openCloseDistance(cv, bits, w, h, k);
+}
+
 /**
  * Morphological open+close per label, then absorbs components smaller than
  * minAreaPx into their most common neighbouring label.
@@ -65,15 +109,13 @@ export function cleanupLabels(
 
   const k = kernelSize(minFeaturePx);
   if (k > 1) {
-    const r = (k - 1) / 2;
     const claims = new Uint8Array(n);
     const claimer = new Uint8Array(n);
     const src = labels.data;
     for (let label = 0; label < count; label++) {
       const bits = new Uint8Array(n);
       for (let i = 0; i < n; i++) bits[i] = src[i] === label ? 1 : 0;
-      const opened = dilate(cv, erode(cv, bits, width, height, r), width, height, r);
-      const closed = erode(cv, dilate(cv, opened, width, height, r), width, height, r);
+      const closed = openClose(cv, bits, width, height, k);
       for (let i = 0; i < n; i++) {
         if (closed[i]) {
           claims[i]++;
