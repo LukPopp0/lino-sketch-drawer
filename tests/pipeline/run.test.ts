@@ -262,20 +262,20 @@ describe('Pipeline output content', () => {
       });
     const p = new Pipeline(cv);
     p.setImage(threeAreasImage(300, 100));
-    const r = p.run(color([0, 1]));
-    const palette = r.palette as string[];
-    const empty = r.empty as boolean[];
-    r.doc.layers.forEach((l, k) => {
-      expect(l.id).toBe(`color-${k + 1}`);
-      expect(l.name).toBe(`Color ${k + 1}`);
-      expect(l.colorHex).toBe(palette[k]);
-      expect(l.empty).toBe(empty[k]);
-      if (!l.empty) expect(l.items.some((i) => i.kind === 'fill')).toBe(true);
-    });
-    const swapped = p.run(color([1, 0]));
+    const check = (res: ReturnType<Pipeline['run']>, order: number[]) => {
+      const palette = res.palette as string[];
+      const empty = res.empty as boolean[];
+      res.doc.layers.forEach((l, k) => {
+        expect(l.id).toBe(`color-${k + 1}`);
+        expect(l.name).toBe(`Color ${k + 1}`);
+        expect(l.colorHex).toBe(palette[order[k]]);
+        expect(l.empty).toBe(empty[order[k]]);
+        if (!l.empty) expect(l.items.some((i) => i.kind === 'fill')).toBe(true);
+      });
+    };
+    check(p.run(color([0, 1])), [0, 1]);
+    check(p.run(color([1, 0])), [1, 0]);
     p.dispose();
-    expect(swapped.doc.layers[0].colorHex).toBe(palette[1]);
-    expect(swapped.doc.layers[1].colorHex).toBe(palette[0]);
   });
 });
 
