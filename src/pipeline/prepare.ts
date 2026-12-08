@@ -72,8 +72,9 @@ export function prepare(cv: CV, img: ImageData, p: PrepareParams): Prepared {
     if (p.gamma !== 1) {
       const lut = new cv.Mat(1, 256, cv.CV_8UC1);
       temps.push(lut);
+      const lutData = lut.data;
       for (let i = 0; i < 256; i++) {
-        lut.data[i] = Math.round(255 * Math.pow(i / 255, 1 / p.gamma));
+        lutData[i] = Math.round(255 * Math.pow(i / 255, 1 / p.gamma));
       }
       m = step(cv, m, (s, d) => cv.LUT(s, lut, d));
     }

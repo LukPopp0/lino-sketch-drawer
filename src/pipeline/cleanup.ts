@@ -4,6 +4,7 @@ import type { LabelMap } from '../model/mask';
 /** Odd ellipse kernel size for a feature size in px; 1 means no morphology. */
 function kernelSize(minFeaturePx: number): number {
   const k = Math.max(1, Math.round(minFeaturePx));
+  // OpenCV morphology kernels need an odd size so the anchor sits on the centre pixel.
   return k % 2 === 0 ? k + 1 : k;
 }
 
@@ -31,11 +32,15 @@ export function cleanupLabels(
         const mask = new cv.Mat(height, width, cv.CV_8UC1);
         const tmp = new cv.Mat();
         try {
-          for (let i = 0; i < n; i++) mask.data[i] = labels.data[i] === label ? 255 : 0;
+          // Mat.data creates a new view per access: read it once, outside the loops.
+          const src = labels.data;
+          const md = mask.data;
+          for (let i = 0; i < n; i++) md[i] = src[i] === label ? 255 : 0;
           cv.morphologyEx(mask, tmp, cv.MORPH_OPEN, kernel);
           cv.morphologyEx(tmp, mask, cv.MORPH_CLOSE, kernel);
+          const out = mask.data;
           for (let i = 0; i < n; i++) {
-            if (mask.data[i]) {
+            if (out[i]) {
               claims[i]++;
               claimer[i] = label;
             }
@@ -74,7 +79,8 @@ function absorbSmallComponents(
     const stats = new cv.Mat();
     const centroids = new cv.Mat();
     try {
-      for (let i = 0; i < n; i++) mask.data[i] = snapshot[i] === label ? 255 : 0;
+      const md = mask.data;
+      for (let i = 0; i < n; i++) md[i] = snapshot[i] === label ? 255 : 0;
       const num = cv.connectedComponentsWithStats(mask, comp, stats, centroids, 8);
       const cc = comp.data32S as Int32Array;
       const st = stats.data32S as Int32Array;

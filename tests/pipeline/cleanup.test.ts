@@ -41,4 +41,17 @@ describe('cleanupLabels', () => {
     expect(out.data[50 * 100 + 80]).toBe(1);
     expect(out.data[25 * 100 + 25]).toBe(0);
   });
+
+  it('cleanupLabels on 2400x1600 with 8 labels finishes in < 3000 ms', () => {
+    const w = 2400;
+    const h = 1600;
+    const m = map(w, h, 0, 8);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) m.data[y * w + x] = Math.floor(x / 300);
+    for (let i = 0; i < 200; i++) paint(m, (i * 97) % (w - 4), (i * 53) % (h - 4), 2, (i + 3) % 8);
+    const t0 = performance.now();
+    const out = cleanupLabels(cv, m, 3, 50);
+    const ms = performance.now() - t0;
+    expect(out.data.length).toBe(w * h);
+    expect(ms).toBeLessThan(3000);
+  });
 });
