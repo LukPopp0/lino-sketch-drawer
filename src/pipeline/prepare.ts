@@ -1,0 +1,117 @@
+import type { CV } from './cv';
+import type { Mat } from '@techstark/opencv-js';
+
+export interface PrepareParams {
+  printWidthMm: number;
+  detail: number;
+  brightness: number;
+  contrast: number;
+  gamma: number;
+  clahe: boolean;
+}
+
+export interface Prepared {
+  rgb: Mat;
+  pxPerMm: number;
+  widthMm: number;
+  heightMm: number;
+}
+
+const MAX_LONG_SIDE_PX = 2400;
+const TARGET_PX_PER_MM = 10;
+
+/** Alpha-composites RGBA over white straight into an RGB Mat buffer. */
+function compositeOverWhite(img: ImageData, m: Mat): void {
+  const n = img.width * img.height;
+  const src = img.data;
+  const out = m.data; // fetched once, after allocation
+  for (let i = 0; i < n; i++) {
+    const a = src[i * 4 + 3] / 255;
+    for (let c = 0; c < 3; c++) {
+      out[i * 3 + c] = Math.round(src[i * 4 + c] * a + 255 * (1 - a));
+    }
+  }
+}
+
+/** Returns the output of fn(m), freeing the input Mat (and the output on failure). */
+function step(cv: CV, m: Mat, fn: (src: Mat, dst: Mat) => void): Mat {
+  const dst = new cv.Mat();
+  try {
+    fn(m, dst);
+  } catch (e) {
+    dst.delete();
+    throw e;
+  }
+  m.delete();
+  return dst;
+}
+
+export function prepare(cv: CV, img: ImageData, p: PrepareParams): Prepared {
+  const widthMm = p.printWidthMm;
+  const heightMm = (p.printWidthMm * img.height) / img.width;
+  const longSideMm = Math.max(widthMm, heightMm);
+  const longSidePx = Math.min(MAX_LONG_SIDE_PX, TARGET_PX_PER_MM * longSideMm);
+  const pxPerMm = longSidePx / longSideMm;
+  const scale = longSidePx / Math.max(img.width, img.height);
+  const outW = Math.max(1, Math.round(img.width * scale));
+  const outH = Math.max(1, Math.round(img.height * scale));
+
+  let m: Mat | null = new cv.Mat(img.height, img.width, cv.CV_8UC3);
+  const temps: { delete(): void }[] = [];
+  try {
+    compositeOverWhite(img, m);
+
+    const interp = scale < 1 ? cv.INTER_AREA : cv.INTER_LINEAR;
+    m = step(cv, m, (s, d) => cv.resize(s, d, new cv.Size(outW, outH), 0, 0, interp));
+
+    // brightness / contrast (contrast pivots on mid gray)
+    const alpha = 1 + p.contrast / 100;
+    const beta = 128 * (1 - alpha) + p.brightness * 1.28;
+    m = step(cv, m, (s, d) => s.convertTo(d, -1, alpha, beta));
+
+    // gamma
+    if (p.gamma !== 1) {
+      const lut = new cv.Mat(1, 256, cv.CV_8UC1);
+      temps.push(lut);
+      const lutData = lut.data;
+      for (let i = 0; i < 256; i++) {
+        lutData[i] = Math.round(255 * Math.pow(i / 255, 1 / p.gamma));
+      }
+      m = step(cv, m, (s, d) => cv.LUT(s, lut, d));
+    }
+
+    // CLAHE on the L channel
+    if (p.clahe) {
+      const lab = new cv.Mat();
+      const planes = new cv.MatVector();
+      const clahe = new cv.CLAHE(2.0, new cv.Size(8, 8));
+      const l2 = new cv.Mat();
+      temps.push(lab, planes, clahe, l2);
+      cv.cvtColor(m, lab, cv.COLOR_RGB2Lab);
+      cv.split(lab, planes);
+      const l = planes.get(0);
+      temps.push(l);
+      clahe.apply(l, l2);
+      planes.set(0, l2);
+      cv.merge(planes, lab);
+      m = step(cv, m, (_s, d) => cv.cvtColor(lab, d, cv.COLOR_Lab2RGB));
+    }
+
+    // detail: smoothing
+    const detail = Math.min(100, Math.max(0, p.detail));
+    const diameter = Math.round(3 + (100 - detail) / 10);
+    const sigma = 10 + (100 - detail);
+    const passes = detail < 25 ? 3 : 1;
+    for (let i = 0; i < passes; i++) {
+      m = step(cv, m, (s, d) => cv.bilateralFilter(s, d, diameter, sigma, sigma));
+    }
+    if (detail < 25) m = step(cv, m, (s, d) => cv.medianBlur(s, d, 5));
+
+    const rgb = m;
+    m = null;
+    return { rgb, pxPerMm, widthMm, heightMm };
+  } finally {
+    if (m) m.delete();
+    for (const t of temps) t.delete();
+  }
+}
