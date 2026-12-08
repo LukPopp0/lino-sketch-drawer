@@ -84,6 +84,7 @@ describe('quantizeGray', () => {
       [2, 60, 1],
       [2, 90, 1],
       [3, 60, 2],
+      [4, 60, 3],
     ] as const) {
       const edge = (w * bgPct) / 100;
       const img = makeImage(w, h, (x) => {
@@ -95,5 +96,10 @@ describe('quantizeGray', () => {
         for (let x = w - edge + 10; x < w; x++) expect(labels.data[y * w + x]).toBe(want);
       }
     }
+  });
+
+  it('flat photos with 2 shades', () => {
+    expect(new Set(run(solidImage(50, 50, [200, 200, 200, 255]), 2, null).labels.data)).toEqual(new Set([1]));
+    expect(new Set(run(solidImage(50, 50, [64, 64, 64, 255]), 2, null).labels.data)).toEqual(new Set([0]));
   });
 });

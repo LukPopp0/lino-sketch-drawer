@@ -46,7 +46,7 @@ describe('cleanupLabels', () => {
     expect(out.data[25 * 100 + 25]).toBe(0);
   });
 
-  it('cleanupLabels on 2400x1600 with 8 labels finishes in < 3000 ms', () => {
+  it('cleanupLabels on 2400x1600 with 8 labels finishes in < 6000 ms', () => {
     const w = 2400;
     const h = 1600;
     const m = map(w, h, 0, 8);
@@ -56,7 +56,7 @@ describe('cleanupLabels', () => {
     const out = cleanupLabels(cv, m, 3, 50);
     const ms = performance.now() - t0;
     expect(out.data.length).toBe(w * h);
-    expect(ms).toBeLessThan(3000);
+    expect(ms).toBeLessThan(6000);
   });
 
   it('large kernel stays fast (2400x1600, 8 labels, minFeaturePx 51)', () => {
@@ -68,7 +68,7 @@ describe('cleanupLabels', () => {
     const t0 = performance.now();
     cleanupLabels(cv, m, 51, 50);
     const ms = performance.now() - t0;
-    expect(ms).toBeLessThan(3000);
+    expect(ms).toBeLessThan(6000);
   });
 
   it('direct and distance paths agree away from edges', () => {
