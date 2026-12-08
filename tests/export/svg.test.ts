@@ -77,3 +77,12 @@ describe('exportFileName', () => {
     expect(exportFileName('pdf', new Date(2026, 0, 2, 23, 59))).toBe('lino-sketch-20260102-2359.pdf');
   });
 });
+
+describe('toSvg colors', () => {
+  it('uses the layer color for fills and strokes and black for marks', () => {
+    const svg = toSvg(doc({ layers: [layer({ colorHex: '#ff0000' })], marks: [mark] }));
+    expect(svg).toContain('fill="#ff0000" fill-rule="evenodd"');
+    expect(svg).toContain('fill="none" stroke="#ff0000"');
+    expect(svg).toContain('fill="none" stroke="#000000" stroke-width="0.3"');
+  });
+});
