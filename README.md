@@ -3,7 +3,7 @@
 Turn photos into carvable linocut sketches (hatching, cross-hatching, tone layers) in the browser.
 Everything runs on your device; photos are never uploaded.
 
-Live app: https://lukpopp0.github.io/lino-sketch-drawer/
+Live app: https://lukpopp.com/lino-sketch-drawer/
 
 ## Development
 

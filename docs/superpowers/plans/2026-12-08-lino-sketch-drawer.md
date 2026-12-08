@@ -6,13 +6,13 @@
 
 **Architecture:** Svelte UI in the main thread; an OpenCV.js pipeline in a Web Worker turns the photo into label maps and masks; pure TypeScript modules turn masks into a vector model in millimeters (`SketchDoc`), which the preview, the SVG writer and the PDF writer all consume.
 
-**Tech Stack:** TypeScript 5, Vite 8, Svelte 5, `@techstark/opencv-js` 5.0.0-release.1, jsPDF 4, Vitest 5, Playwright 1.65, ESLint (typescript-eslint flat config), svelte-check.
+**Tech Stack:** TypeScript 6, Vite 8, Svelte 5, `@techstark/opencv-js` 5.0.0-release.1, jsPDF 4, Vitest 5, Playwright 1.65, ESLint (typescript-eslint flat config), svelte-check.
 
 **Spec:** `docs/superpowers/specs/2026-12-08-lino-sketch-drawer-design.md`
 
 ## Global Constraints
 
-- Static files only, served from `https://lukpopp0.github.io/lino-sketch-drawer/` (Vite `base: '/lino-sketch-drawer/'`).
+- Static files only, served from `https://lukpopp.com/lino-sketch-drawer/` (custom domain; lukpopp0.github.io redirects) (Vite `base: '/lino-sketch-drawer/'`).
 - Photos never leave the device; no network calls except loading the app's own assets.
 - All carving limits and output sizes in millimeters; working resolution 10 px/mm, long side capped at 2400 px.
 - Defaults: mode `bw`, print width 150 mm, detail 50, 4 shades, hatch angle 45, cross angle 90, min line/gap 0.8 mm, min area 2 mm2, outlines on, mirror off, 3 colors, paper `#ffffff`, color export `separate`.
@@ -120,7 +120,7 @@ Label convention: B/W label 0 = darkest (solid black), label `shades-1` = white.
 - [ ] **Step 3:** Run `npx playwright install chromium && npm run build && npm run e2e`. Expected: FAIL (no heading).
 - [ ] **Step 4:** `App.svelte` with the heading and a disabled `Open photo` button.
 - [ ] **Step 5:** Run `npm run lint && npm run check && npm run build && npm run e2e`. Expected: all pass.
-- [ ] **Step 6:** `ci.yml`: on `pull_request` and push to non-main branches: Node 22, `npm ci`, lint, check, `npm test`, build, Playwright chromium e2e. `deploy.yml`: on push to `main`: build, `actions/upload-pages-artifact` (path `dist`), `actions/deploy-pages`, permissions `pages: write, id-token: write`.
+- [ ] **Step 6:** `ci.yml`: on `pull_request` (concurrency group per ref): Node 22, `npm ci`, lint, check, `npm test`, build, Playwright chromium e2e. `deploy.yml`: on push to `main`: build, `actions/upload-pages-artifact` (path `dist`), `actions/deploy-pages`, permissions `pages: write, id-token: write`.
 - [ ] **Step 7:** Enable Pages with Actions as source: `gh api -X POST repos/LukPopp0/lino-sketch-drawer/pages -f build_type=workflow` (ignore "already exists").
 - [ ] **Step 8: Commit** `feat: scaffold Vite + Svelte app with CI and Pages deploy`.
 
@@ -352,5 +352,5 @@ Layout per the spec's UI section: left panel in decision order (Open photo, mode
 
 ## Done criteria
 
-- All tasks merged to `main`, CI green, site live at `https://lukpopp0.github.io/lino-sketch-drawer/`.
+- All tasks merged to `main`, CI green, site live at `https://lukpopp.com/lino-sketch-drawer/` (custom domain; lukpopp0.github.io redirects).
 - Idea issues filed for: editing tools on the sketch, more hatch styles (contour-following, wavy), hatching in color layers, PNG export.
