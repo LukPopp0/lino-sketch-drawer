@@ -35,11 +35,11 @@ function kmeansCenters(cv: CV, lab: Mat, k: number): Lab[] {
   const total = lab.rows * lab.cols;
   const stride = Math.max(1, Math.ceil(total / MAX_SAMPLES));
   const n = Math.ceil(total / stride);
-  const src = lab.data32F;
   const samples = new cv.Mat(n, 3, cv.CV_32F);
   const bestLabels = new cv.Mat();
   const centers = new cv.Mat();
   try {
+    const src = lab.data32F;
     const dst = samples.data32F;
     for (let i = 0; i < n; i++) {
       const p = i * stride * 3;
