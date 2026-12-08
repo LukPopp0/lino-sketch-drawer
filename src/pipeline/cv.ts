@@ -1,5 +1,7 @@
 export type CV = typeof import('@techstark/opencv-js');
 
+const INIT_TIMEOUT_MS = 30000;
+
 let cached: Promise<CV> | null = null;
 
 function isThenable(x: unknown): x is PromiseLike<CV> {
@@ -60,11 +62,13 @@ async function init(): Promise<CV> {
     onRuntimeInitialized?: () => void;
   };
   if (cv && typeof cv.Mat === 'function') return cv;
-  // Object returned before the runtime finished starting: wait for it.
+  // Runtime not ready yet: wait for it (chaining any existing handler).
   return new Promise<CV>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('OpenCV runtime init timed out')), 30000);
+    const timer = setTimeout(() => reject(new Error('OpenCV failed to initialize')), INIT_TIMEOUT_MS);
+    const previous = cv.onRuntimeInitialized;
     cv.onRuntimeInitialized = () => {
       clearTimeout(timer);
+      previous?.();
       resolve(cv);
     };
   });
