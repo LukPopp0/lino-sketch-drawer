@@ -12,6 +12,8 @@ export interface Engine {
   onBusy(cb: (busy: boolean) => void): void;
   /** Fires once the worker has loaded OpenCV. */
   onReady(cb: () => void): void;
+  /** Cancels the pending debounce and stops all callbacks. */
+  dispose(): void;
 }
 
 /** Creates the real pipeline worker (kept separate so tests can inject a fake). */
@@ -36,6 +38,7 @@ export function createEngine(
   let busy = false;
   let queued: Settings | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
 
   const setBusy = (b: boolean): void => {
     if (busy === b) return;
@@ -63,6 +66,7 @@ export function createEngine(
   };
 
   worker.addEventListener('message', (ev: Event) => {
+    if (disposed) return;
     const res = (ev as MessageEvent<Res>).data;
     if (res.type === 'ready') {
       ready = true;
@@ -79,17 +83,23 @@ export function createEngine(
     }
   });
   worker.addEventListener('error', (ev: Event) => {
+    if (disposed) return;
     fail((ev as ErrorEvent).message || 'Worker error');
   });
 
   return {
     setImage(img) {
+      if (disposed) return;
       hasImage = true;
+      // A result still in flight belongs to the previous image.
+      newestRenderId = nextId;
+      setBusy(false);
       const msg: Req = { type: 'image', id: nextId++, image: img };
       worker.postMessage(msg, [img.data.buffer]);
       flush();
     },
     render(s) {
+      if (disposed) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
@@ -100,5 +110,11 @@ export function createEngine(
     onError: (cb) => void errorCbs.push(cb),
     onBusy: (cb) => void busyCbs.push(cb),
     onReady: (cb) => void readyCbs.push(cb),
+    dispose() {
+      disposed = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      queued = null;
+    },
   };
 }

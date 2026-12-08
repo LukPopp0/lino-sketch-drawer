@@ -35,7 +35,12 @@ async function loadModule(): Promise<{ raw: unknown }> {
 // natively: the default export is then the genuine Promise.
 async function loadBrowserModule(): Promise<unknown> {
   const { default: url } = await import('@techstark/opencv-js/dist/opencv.js?url');
-  const source = await (await fetch(url)).text();
+  const res = await fetch(url);
+  const type = res.headers.get('content-type') ?? '';
+  if (!res.ok || type.includes('text/html')) {
+    throw new Error(`Could not load OpenCV (${res.status} ${type || 'no content-type'}) from ${url}`);
+  }
+  const source = await res.text();
   const wrapped = `const module = { exports: {} };\n${source}\nexport default module.exports;`;
   const blobUrl = URL.createObjectURL(new Blob([wrapped], { type: 'text/javascript' }));
   try {
@@ -48,15 +53,14 @@ async function loadBrowserModule(): Promise<unknown> {
 
 async function init(): Promise<CV> {
   const { raw } = await loadModule();
-  // Node: the export is a real Promise. Browser: the export is the Emscripten
-  // module object, which inherits from Promise.prototype without being a real
-  // promise, so awaiting it throws "incompatible receiver"; wait for
-  // onRuntimeInitialized instead.
-  const cv = (isNode() && isThenable(raw) ? await raw : raw) as CV & {
+  // Both paths hand us the package's genuine Promise export (Node via
+  // require, browser via the native import above); await it. If it is already
+  // the ready cv object, use it directly.
+  const cv = (isThenable(raw) ? await raw : raw) as CV & {
     onRuntimeInitialized?: () => void;
   };
   if (cv && typeof cv.Mat === 'function') return cv;
-  // Runtime not ready yet: wait for it.
+  // Object returned before the runtime finished starting: wait for it.
   return new Promise<CV>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('OpenCV runtime init timed out')), 30000);
     cv.onRuntimeInitialized = () => {

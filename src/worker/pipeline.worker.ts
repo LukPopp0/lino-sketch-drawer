@@ -21,15 +21,25 @@ let queue: Promise<unknown> = Promise.resolve();
 
 self.addEventListener('message', (ev: MessageEvent<Req>) => {
   const msg = ev.data;
+  // Each step must never reject, or the chain would stop answering later messages.
   queue = queue.then(async () => {
-    let pipeline: Pipeline;
     try {
-      pipeline = await pipelinePromise;
+      let pipeline: Pipeline;
+      try {
+        pipeline = await pipelinePromise;
+      } catch (e) {
+        post({ type: 'error', id: msg.id, message: `OpenCV failed to load: ${describe(e)}` });
+        return;
+      }
+      const res = handleMessage(pipeline, msg);
+      if (res) post(res);
     } catch (e) {
-      post({ type: 'error', id: msg.id, message: `OpenCV failed to load: ${describe(e)}` });
-      return;
+      // e.g. DataCloneError while posting a result
+      try {
+        post({ type: 'error', id: msg.id, message: `Worker failed: ${describe(e)}` });
+      } catch {
+        // nothing more we can do
+      }
     }
-    const res = handleMessage(pipeline, msg);
-    if (res) post(res);
   });
 });

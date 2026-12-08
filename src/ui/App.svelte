@@ -9,7 +9,10 @@
     const engine = createEngine(worker);
     engine.onReady(() => (status = 'Engine ready'));
     engine.onError((m) => (status = `Engine failed: ${m}`));
-    return () => worker.terminate();
+    return () => {
+      engine.dispose();
+      worker.terminate();
+    };
   });
 </script>
 

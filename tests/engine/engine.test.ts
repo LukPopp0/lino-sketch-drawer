@@ -110,4 +110,75 @@ describe('engine', () => {
     w.emitError('crashed');
     expect(errors).toEqual(['crashed']);
   });
+
+  it('debounce posts the last settings', () => {
+    const { w, engine } = setup();
+    w.emit({ type: 'ready' });
+    engine.setImage(img());
+    engine.render({ ...DEFAULT_SETTINGS, detail: 1 });
+    engine.render({ ...DEFAULT_SETTINGS, detail: 2 });
+    engine.render({ ...DEFAULT_SETTINGS, detail: 3 });
+    vi.advanceTimersByTime(100);
+    expect(w.renders().map((m) => m.settings.detail)).toEqual([3]);
+  });
+
+  it('drops a stale error and stays busy while superseded', () => {
+    const { w, engine, errors, results, busy } = setup();
+    w.emit({ type: 'ready' });
+    engine.setImage(img());
+    engine.render(DEFAULT_SETTINGS);
+    vi.advanceTimersByTime(100);
+    engine.render(DEFAULT_SETTINGS);
+    vi.advanceTimersByTime(100);
+    const [a, b] = w.renders().map((m) => m.id);
+    w.emit({ type: 'error', id: a, message: 'old' });
+    w.emit({ type: 'result', id: a, result: fakeResult('old') });
+    expect(errors).toEqual([]);
+    expect(results).toEqual([]);
+    expect(busy).toEqual([true]);
+    w.emit({ type: 'result', id: b, result: fakeResult('new') });
+    expect(busy).toEqual([true, false]);
+  });
+
+  it('delivers an id-0 load error even after renders were sent', () => {
+    const { w, engine, errors } = setup();
+    w.emit({ type: 'ready' });
+    engine.setImage(img());
+    engine.render(DEFAULT_SETTINGS);
+    vi.advanceTimersByTime(100);
+    w.emit({ type: 'error', id: 0, message: 'load failed' });
+    expect(errors).toEqual(['load failed']);
+  });
+
+  it('fires onReady', () => {
+    const { w, engine } = setup();
+    let n = 0;
+    engine.onReady(() => n++);
+    w.emit({ type: 'ready' });
+    expect(n).toBe(1);
+  });
+
+  it('setImage drops a result still in flight for the old image', () => {
+    const { w, engine, results } = setup();
+    w.emit({ type: 'ready' });
+    engine.setImage(img());
+    engine.render(DEFAULT_SETTINGS);
+    vi.advanceTimersByTime(100);
+    const id = w.renders()[0].id;
+    engine.setImage(img());
+    w.emit({ type: 'result', id, result: fakeResult('old image') });
+    expect(results).toEqual([]);
+  });
+
+  it('dispose cancels the debounce and silences callbacks', () => {
+    const { w, engine, results } = setup();
+    w.emit({ type: 'ready' });
+    engine.setImage(img());
+    engine.render(DEFAULT_SETTINGS);
+    engine.dispose();
+    vi.advanceTimersByTime(200);
+    expect(w.renders()).toHaveLength(0);
+    w.emit({ type: 'result', id: 99, result: fakeResult('x') });
+    expect(results).toEqual([]);
+  });
 });
