@@ -34,6 +34,10 @@ describe('darkness formulas', () => {
     expect(effectiveDarkness(cro(0.8, 1.6))).toBeCloseTo(0.75, 6);
     expect(effectiveDarkness(par(3, 2))).toBe(1);
   });
+  it('clamps cross darkness to 1 when width >= spacing', () => {
+    expect(effectiveDarkness(cro(1.2, 0.8))).toBeCloseTo(1, 6);
+    expect(effectiveDarkness(cro(2, 0.8))).toBeCloseTo(1, 6);
+  });
 });
 
 describe('shadeTargetDarkness', () => {
@@ -62,6 +66,14 @@ describe('hatchForDarkness', () => {
     expect(h.style).toBe('cross');
     expect(h.spacingMm).toBeCloseTo(1.6, 6);
   });
+  it('returns finite spacing for d=0 and d=1.5', () => {
+    const low = hatchForDarkness(0, 0.8, 0.8);
+    const high = hatchForDarkness(1.5, 0.8, 0.8);
+    expect(Number.isFinite(low.spacingMm)).toBe(true);
+    expect(Number.isFinite(high.spacingMm)).toBe(true);
+    expect(low.spacingMm).toBeGreaterThanOrEqual(low.widthMm + 0.8);
+    expect(high.spacingMm).toBeGreaterThanOrEqual(high.widthMm + 0.8);
+  });
 });
 
 describe('indistinguishableShades', () => {
@@ -73,6 +85,11 @@ describe('indistinguishableShades', () => {
   it('does not flag a pair that differs widely', () => {
     // effective darkness 0.25 and 0.75
     const settings = [par(0.8, 3.2), cro(0.8, 1.6)];
+    expect(indistinguishableShades(settings)).toEqual([]);
+  });
+  it('does not flag a width-over-spacing cross next to a fine parallel', () => {
+    // effective darkness 1 and 0.01
+    const settings = [cro(2, 0.8), par(0.8, 80)];
     expect(indistinguishableShades(settings)).toEqual([]);
   });
 });
