@@ -1,25 +1,17 @@
 // Debug dump of every B/W pipeline stage for one photo, into OUT (PNGs plus info.json).
 //   node scripts/raster.mjs decode photo.jpg /tmp/photo.rgba
-//   RGBA=/tmp/photo.rgba OUT=/tmp/stages [SETTINGS='{"detail":20}'] \
+//   RGBA=/tmp/photo.rgba OUT=/tmp/stages [SETTINGS='{"detail":20,"bw":{"shades":5}}'] \
 //     npx vitest run --config scripts/vitest.render.config.ts scripts/stages.render.ts
 import { it } from 'vitest';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadCv } from '../src/pipeline/cv';
-import { DEFAULT_SETTINGS, type Settings } from '../src/model/settings';
 import { prepare } from '../src/pipeline/prepare';
 import { quantizeGray } from '../src/pipeline/quantize-gray';
 import { cleanupLabels } from '../src/pipeline/cleanup';
 import type { LabelMap } from '../src/model/mask';
 import { encodePng } from './png';
-
-function readRgba(path: string): ImageData {
-  const b = readFileSync(path);
-  const width = b.readUInt32LE(0);
-  const height = b.readUInt32LE(4);
-  const data = new Uint8ClampedArray(b.buffer, b.byteOffset + 8, width * height * 4);
-  return { width, height, data, colorSpace: 'srgb' } as ImageData;
-}
+import { readRgba, withPatch } from './render-common';
 
 function labelPng(l: LabelMap): Buffer {
   const px = new Uint8Array(l.data.length);
@@ -32,8 +24,7 @@ it('dumps stages', async () => {
   const out = process.env.OUT as string;
   mkdirSync(out, { recursive: true });
   const img = readRgba(process.env.RGBA as string);
-  const s = structuredClone(DEFAULT_SETTINGS) as Settings;
-  if (process.env.SETTINGS) Object.assign(s, JSON.parse(process.env.SETTINGS));
+  const s = withPatch(process.env.SETTINGS ? JSON.parse(process.env.SETTINGS) : undefined);
 
   const p = prepare(cv, img, s);
   const rgb = p.rgb;

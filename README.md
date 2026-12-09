@@ -60,5 +60,6 @@ node scripts/refs.mjs render /tmp/after  [extra photo ...]   # on the branch
 node scripts/refs.mjs compare /tmp/before /tmp/after /tmp/compare.png
 ```
 
+Use a new folder for each render (or one an earlier render made; its old renders are replaced).
 `scripts/stages.render.ts` dumps the stages of one photo (prepared image, labels before and
 after cleanup, thresholds); see the comment at its top.
