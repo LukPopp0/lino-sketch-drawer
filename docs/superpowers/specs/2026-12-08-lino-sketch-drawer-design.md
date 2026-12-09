@@ -149,7 +149,12 @@ affects (cached intermediate results), debounced.
      rotate the end points back. Lines are aligned to a global grid so
      hatching continues across neighboring regions with the same style.
    - Outlines (optional, default on): borders between bands as lines of
-     the minimum line width, to keep shapes readable.
+     the minimum line width, to keep shapes readable. Each border is drawn
+     once, by its darker side, and only by hatched shades (a solid black
+     fill already has a crisp edge). Regions smaller than 10 x the minimum
+     area get no outline, so textured areas do not print as a black mass.
+     (Changed 2026-12-09; before, every region of every non-white band was
+     outlined.)
    - Color mode: each color is a flat filled layer; no hatching.
 7. **Vectorize.** Filled regions (solid black, color layers) via
    `findContours` with hierarchy (holes kept), simplified with
