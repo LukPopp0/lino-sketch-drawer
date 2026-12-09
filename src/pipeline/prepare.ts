@@ -1,5 +1,6 @@
 import type { CV } from './cv';
 import type { Mat } from '@techstark/opencv-js';
+import { DEFAULT_SETTINGS } from '../model/settings';
 
 export interface PrepareParams {
   printWidthMm: number;
@@ -12,15 +13,42 @@ export interface PrepareParams {
   minLineMm?: number;
 }
 
-const DEFAULT_MIN_LINE_MM = 0.8;
+/** Odd kernel size for `px`, or 1 (no filter) below 3 px. */
+function oddKernel(px: number): number {
+  const k = Math.round(px);
+  return k < 3 ? 1 : k % 2 === 0 ? k + 1 : k;
+}
+
+/** Working resolution the detail smoothing was tuned at; spatial sizes scale from it. */
+const TUNED_PX_PER_MM = 10;
+
+/**
+ * Bilateral and low-detail median parameters for a detail level (0-100). Spatial sizes are
+ * in mm (tuned at 10 px/mm), so a detail setting smooths the same physical texture at any
+ * print size; the color sigma is in gray levels and does not scale.
+ */
+export function smoothingParams(
+  detail: number,
+  pxPerMm: number,
+): { diameter: number; sigmaColor: number; sigmaSpace: number; passes: number; lowDetailMedian: number } {
+  const d = Math.min(100, Math.max(0, detail));
+  const scale = pxPerMm / TUNED_PX_PER_MM;
+  const sigma = 10 + (100 - d);
+  return {
+    diameter: Math.max(3, Math.round((3 + (100 - d) / 10) * scale)),
+    sigmaColor: sigma,
+    sigmaSpace: sigma * scale,
+    passes: d < 25 ? 3 : 1,
+    lowDetailMedian: d < 25 ? oddKernel(0.5 * pxPerMm) : 1,
+  };
+}
 
 /**
  * Median kernel (odd px, 1 = none) that removes texture finer than the carvable scale:
  * 1.5 x the minimum line at detail 0, 0.25 x at detail 100 (about 0.9 x at the default 50).
  */
 export function textureKernelPx(minLinePx: number, detail: number): number {
-  const k = Math.round(minLinePx * (1.5 - (1.25 * detail) / 100));
-  return k < 3 ? 1 : k % 2 === 0 ? k + 1 : k;
+  return oddKernel(minLinePx * (1.5 - (1.25 * detail) / 100));
 }
 
 export interface Prepared {
@@ -112,17 +140,15 @@ export function prepare(cv: CV, img: ImageData, p: PrepareParams): Prepared {
 
     // detail: smoothing
     const detail = Math.min(100, Math.max(0, p.detail));
-    const diameter = Math.round(3 + (100 - detail) / 10);
-    const sigma = 10 + (100 - detail);
-    const passes = detail < 25 ? 3 : 1;
-    for (let i = 0; i < passes; i++) {
-      m = step(cv, m, (s, d) => cv.bilateralFilter(s, d, diameter, sigma, sigma));
+    const sp = smoothingParams(detail, pxPerMm);
+    for (let i = 0; i < sp.passes; i++) {
+      m = step(cv, m, (s, d) => cv.bilateralFilter(s, d, sp.diameter, sp.sigmaColor, sp.sigmaSpace));
     }
-    if (detail < 25) m = step(cv, m, (s, d) => cv.medianBlur(s, d, 5));
+    if (sp.lowDetailMedian > 1) m = step(cv, m, (s, d) => cv.medianBlur(s, d, sp.lowDetailMedian));
     // The bilateral filter keeps strong small contrasts (specks, grass, roofs of a town), which
     // then flip between shades and print as noise. A median at the carving scale removes
     // features smaller than about the minimum line and keeps the edges of larger shapes.
-    const k = textureKernelPx((p.minLineMm ?? DEFAULT_MIN_LINE_MM) * pxPerMm, detail);
+    const k = textureKernelPx((p.minLineMm ?? DEFAULT_SETTINGS.minLineMm) * pxPerMm, detail);
     if (k > 1) m = step(cv, m, (s, d) => cv.medianBlur(s, d, k));
 
     const rgb = m;
