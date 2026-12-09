@@ -386,13 +386,13 @@ describe('Pipeline render options', () => {
       withS((s) => {
         s.bw.hatchAngleDeg = 0;
         s.bw.crossAngleDeg = 90;
-        s.bw.shadeSettings[1] = { style: 'cross', spacingMm: 3, widthMm: 0.7, auto: false };
+        s.bw.shadeSettings[1] = { style: 'cross', spacingMm: 3, widthMm: 0.9, auto: false };
       }),
     );
     p.dispose();
     const angles = new Set<number>();
     for (const it of r.doc.layers[0].items) {
-      if (it.kind !== 'stroke' || it.closed || it.widthMm !== 0.7) continue;
+      if (it.kind !== 'stroke' || it.closed || it.widthMm !== 0.9) continue;
       const [a, b] = it.points;
       const deg = (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
       angles.add(Math.round(((deg % 180) + 180) % 180));
@@ -429,5 +429,87 @@ describe('Pipeline render options', () => {
     expect(r.doc.layers[0].items.some((i) => i.kind === 'stroke')).toBe(false);
     expect(r.warnings).toEqual([]);
     expect(r.resolvedShades).toHaveLength(2);
+  });
+});
+
+describe('Pipeline manual shades stay carvable', () => {
+  const manual = (i: number, sh: { spacingMm: number; widthMm: number }) =>
+    withS((s) => {
+      s.bw.shadeSettings[i] = { style: 'parallel', ...sh, auto: false };
+    });
+
+  it('raises a too thin line and a too narrow gap to the minimum, with a warning', () => {
+    const p = new Pipeline(cv);
+    p.setImage(gradientImage(400, 200));
+    const input = manual(1, { spacingMm: 0.5, widthMm: 0.3 });
+    const r = p.run(input);
+    p.dispose();
+    const sh = r.resolvedShades![1];
+    expect(sh.widthMm).toBeCloseTo(0.8, 6);
+    expect(sh.spacingMm - sh.widthMm).toBeCloseTo(0.8, 6);
+    expect(sh.auto).toBe(false);
+    expect(r.warnings).toContain('Shade 2: raised to the 0.8 mm minimum line/gap');
+    // The typed values stay in the settings.
+    expect(input.bw.shadeSettings[1]).toEqual({ style: 'parallel', spacingMm: 0.5, widthMm: 0.3, auto: false });
+    const widths = new Set(
+      r.doc.layers[0].items.flatMap((i) => (i.kind === 'stroke' && !i.closed ? [i.widthMm] : [])),
+    );
+    expect(widths.has(0.3)).toBe(false);
+  });
+
+  it('widens only the gap when the line is wide enough', () => {
+    const p = new Pipeline(cv);
+    p.setImage(gradientImage(400, 200));
+    const r = p.run(manual(2, { spacingMm: 1.5, widthMm: 1 }));
+    p.dispose();
+    const sh = r.resolvedShades![2];
+    expect(sh.widthMm).toBeCloseTo(1, 6);
+    expect(sh.spacingMm).toBeCloseTo(1.8, 6);
+    expect(r.warnings).toEqual(['Shade 3: raised to the 0.8 mm minimum line/gap']);
+  });
+
+  it('leaves carvable manual shades alone', () => {
+    const p = new Pipeline(cv);
+    p.setImage(gradientImage(400, 200));
+    const r = p.run(manual(1, { spacingMm: 3, widthMm: 1 }));
+    p.dispose();
+    expect(r.resolvedShades![1]).toEqual({ style: 'parallel', spacingMm: 3, widthMm: 1, auto: false });
+    expect(r.warnings.some((w) => w.includes('minimum'))).toBe(false);
+  });
+});
+
+describe('dirtyFrom and unlocked swatches', () => {
+  it('ignores an unlocked swatch hex but not a locked one', () => {
+    const base = colorS();
+    expect(dirtyFrom(base, colorS((s) => (s.color.swatches[0].hex = '#123456')))).toBeNull();
+    const locked = colorS((s) => (s.color.swatches[0] = { hex: '#123456', locked: true }));
+    expect(dirtyFrom(base, locked)).toBe('quantize');
+    const relocked = colorS((s) => (s.color.swatches[0] = { hex: '#654321', locked: true }));
+    expect(dirtyFrom(locked, relocked)).toBe('quantize');
+  });
+
+  it('a pipeline run reuses the result when only unlocked hex values change', () => {
+    const { p, stages } = tracked();
+    p.setImage(threeAreasImage(300, 100));
+    const first = p.run(colorS());
+    stages.length = 0;
+    const palette = first.palette as string[];
+    const second = p.run(colorS((s) => (s.color.swatches = palette.map((hex) => ({ hex, locked: false })))));
+    expect(stages).toEqual([]);
+    expect(second).toBe(first);
+    p.dispose();
+  });
+});
+
+describe('Pipeline threshold method', () => {
+  it('reports quantile, even spacing, or null for supplied thresholds and color mode', () => {
+    const p = new Pipeline(cv);
+    p.setImage(gradientImage(400, 200));
+    expect(p.run(DEFAULT_SETTINGS).thresholdMethod).toBe('quantile');
+    expect(p.run(withS((s) => (s.bw.thresholds = [60, 120, 180]))).thresholdMethod).toBeNull();
+    expect(p.run(colorS()).thresholdMethod).toBeNull();
+    p.setImage(solidImage(200, 100, [128, 128, 128, 255]));
+    expect(p.run(DEFAULT_SETTINGS).thresholdMethod).toBe('even');
+    p.dispose();
   });
 });

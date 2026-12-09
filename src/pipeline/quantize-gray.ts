@@ -14,17 +14,25 @@ export function normalizeThresholds(input: number[]): number[] {
   return t;
 }
 
+/** How automatic thresholds were chosen: equal-area quantiles or the even-spacing fallback. */
+export type ThresholdMethod = 'quantile' | 'even';
+
 function evenThresholds(shades: number): number[] {
   return Array.from({ length: shades - 1 }, (_, j) => Math.round((255 * (j + 1)) / shades));
 }
 
-/** Equal-count quantiles of a 256-bin histogram. */
-function quantileThresholds(hist: Uint32Array, total: number, shades: number): number[] {
+/** Equal-count quantiles of a 256-bin histogram (or even spacing where those fail). */
+function quantileThresholds(
+  hist: Uint32Array,
+  total: number,
+  shades: number,
+): { thresholds: number[]; method: ThresholdMethod } {
+  const even = { thresholds: evenThresholds(shades), method: 'even' as const };
   // One gray value holding a whole band's share (flat or dominant background)
   // makes quantiles meaningless: space the thresholds evenly instead.
   let maxBin = 0;
   for (let g = 0; g < 256; g++) maxBin = Math.max(maxBin, hist[g]);
-  if (maxBin * shades >= total) return evenThresholds(shades);
+  if (maxBin * shades >= total) return even;
 
   const out: number[] = [];
   for (let i = 1; i < shades; i++) {
@@ -38,8 +46,8 @@ function quantileThresholds(hist: Uint32Array, total: number, shades: number): n
     out.push(g);
   }
   // Safety net: colliding quantiles fall back to even spacing.
-  for (let i = 1; i < out.length; i++) if (out[i] <= out[i - 1]) return evenThresholds(shades);
-  return out;
+  for (let i = 1; i < out.length; i++) if (out[i] <= out[i - 1]) return even;
+  return { thresholds: out, method: 'quantile' };
 }
 
 export function quantizeGray(
@@ -47,17 +55,18 @@ export function quantizeGray(
   rgb: Mat,
   shades: number,
   thresholds: number[] | null,
-): { labels: LabelMap; thresholds: number[] } {
+): { labels: LabelMap; thresholds: number[]; method: ThresholdMethod | null } {
   const gray = new cv.Mat();
   try {
     cv.cvtColor(rgb, gray, cv.COLOR_RGB2GRAY);
     const px = gray.data as Uint8Array;
     let raw = thresholds;
+    let method: ThresholdMethod | null = null;
     if (!raw || raw.length !== shades - 1) {
       // Missing or wrong-length supplied thresholds fall back to automatic ones.
       const hist = new Uint32Array(256);
       for (let i = 0; i < px.length; i++) hist[px[i]]++;
-      raw = quantileThresholds(hist, px.length, shades);
+      ({ thresholds: raw, method } = quantileThresholds(hist, px.length, shades));
     }
     const t = normalizeThresholds(raw);
     const data = new Uint8Array(px.length);
@@ -66,7 +75,7 @@ export function quantizeGray(
       while (label < t.length && px[i] >= t[label]) label++;
       data[i] = label;
     }
-    return { labels: { width: gray.cols, height: gray.rows, data, count: shades }, thresholds: t };
+    return { labels: { width: gray.cols, height: gray.rows, data, count: shades }, thresholds: t, method };
   } finally {
     gray.delete();
   }

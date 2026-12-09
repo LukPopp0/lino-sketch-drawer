@@ -19,6 +19,11 @@
     result?.thresholds?.length === bw.shades - 1 ? result.thresholds : null,
   );
   const thresholds = $derived(bw.thresholds ?? autoThresholds);
+  const thresholdHint = $derived.by(() => {
+    if (bw.thresholds !== null) return 'Set by hand';
+    if (autoThresholds && result?.thresholdMethod === 'even') return 'Automatic (evenly spaced)';
+    return 'Automatic (equal areas)';
+  });
 
   const styles: { value: HatchStyle; label: string }[] = [
     { value: 'parallel', label: 'Lines' },
@@ -104,6 +109,8 @@
       {#each bw.shadeSettings as sh, i (i)}
         {@const n = i + 1}
         {@const shown = sh.auto && resolved ? resolved[i] : sh}
+        <!-- The chip shows what is drawn: manual lines and gaps below the minimum are raised. -->
+        {@const drawn = resolved ? resolved[i] : sh}
         <tr>
           <th scope="row">
             <span class="num">{n}</span>
@@ -112,7 +119,7 @@
             {:else if i === bw.shades - 1}
               <span class="chip" style="background: #fff" aria-hidden="true"></span>
             {:else}
-              <span class="chip" style={chip(shown, bw.hatchAngleDeg, bw.crossAngleDeg)} aria-hidden="true"></span>
+              <span class="chip" style={chip(drawn, bw.hatchAngleDeg, bw.crossAngleDeg)} aria-hidden="true"></span>
             {/if}
           </th>
           {#if i === 0}
@@ -179,7 +186,10 @@
       {/each}
     </tbody>
   </table>
-  <p class="hint">Spacing and width in mm. Auto picks them from the shade's tone.</p>
+  <p class="hint">
+    Spacing and width in mm. Auto steps the shades evenly from black to white. Lines and gaps
+    under the min line/gap are widened.
+  </p>
 
   {#if result && result.warnings.length > 0}
     <ul class="warnings" aria-label="Warnings">
@@ -213,7 +223,7 @@
     <button type="button" class="btn" disabled={bw.thresholds === null} onclick={() => setBw({ thresholds: null })}>
       Auto thresholds
     </button>
-    <span class="hint">{bw.thresholds === null ? 'Automatic (equal areas)' : 'Set by hand'}</span>
+    <span class="hint">{thresholdHint}</span>
   </div>
 
   <h3>Hatching</h3>

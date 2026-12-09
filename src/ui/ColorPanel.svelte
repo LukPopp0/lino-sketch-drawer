@@ -184,7 +184,7 @@
       </li>
     {/each}
   </ol>
-  <p class="hint">Numbered in print order. Editing a color by hand or from the photo locks it.</p>
+  <p class="hint">Print in this order, lightest ink first. Editing a color by hand or from the photo locks it.</p>
 
   <fieldset class="export">
     <legend>Export layers</legend>

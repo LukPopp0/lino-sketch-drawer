@@ -50,6 +50,13 @@ describe('quantizeColor', () => {
     expect(labels.data[15 * W + 5]).toBe(0);
   });
 
+  it('orders automatic inks light to dark (lightest printed first)', () => {
+    const { palette } = run(threeAreasImage(W, H), 2);
+    expect(deltaE(lab(palette[0]), lab('#b0412e'))).toBeLessThan(3);
+    expect(deltaE(lab(palette[1]), lab('#2b3a55'))).toBeLessThan(3);
+    expect(lab(palette[0])[0]).toBeGreaterThan(lab(palette[1])[0]);
+  });
+
   it('keeps locked swatches', () => {
     const { palette } = run(threeAreasImage(W, H), 2, [{ hex: '#00ff00', locked: true }]);
     expect(palette[0]).toBe('#00ff00');

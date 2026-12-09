@@ -98,6 +98,12 @@ describe('quantizeGray', () => {
     }
   });
 
+  it('reports how the thresholds were chosen', () => {
+    expect(run(gradientImage(400, 10), 4, null).method).toBe('quantile');
+    expect(run(solidImage(100, 100, [128, 128, 128, 255]), 4, null).method).toBe('even');
+    expect(run(gradientImage(400, 10), 3, [200, 50]).method).toBeNull();
+  });
+
   it('flat photos with 2 shades', () => {
     expect(new Set(run(solidImage(50, 50, [200, 200, 200, 255]), 2, null).labels.data)).toEqual(new Set([1]));
     expect(new Set(run(solidImage(50, 50, [64, 64, 64, 255]), 2, null).labels.data)).toEqual(new Set([0]));

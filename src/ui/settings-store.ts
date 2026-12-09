@@ -1,5 +1,5 @@
 import { writable, type Writable } from 'svelte/store';
-import { clampSettings, type Settings } from '../model/settings';
+import { clampSettings, withoutUnlockedHex, type Settings } from '../model/settings';
 
 /** How panels change settings: a pure function from the current settings to the next. */
 export type SettingsUpdate = (fn: (s: Settings) => Settings) => void;
@@ -49,6 +49,5 @@ export function createSettingsStore(
  * so their hex is left out: copying the palette into them must not trigger a re-render.
  */
 export function renderKey(s: Settings): string {
-  const swatches = s.color.swatches.map((w) => (w.locked ? w : { hex: '', locked: false }));
-  return JSON.stringify({ ...s, color: { ...s.color, swatches } });
+  return JSON.stringify(withoutUnlockedHex(s));
 }

@@ -147,6 +147,15 @@ function order(v: unknown, count: number): number[] {
   return defaultOrder(count);
 }
 
+/**
+ * Settings with the hex of every unlocked swatch blanked. Unlocked swatches only display the
+ * automatic palette (the pipeline never reads their hex), so comparisons must ignore them.
+ */
+export function withoutUnlockedHex(s: Settings): Settings {
+  const swatches = s.color.swatches.map((w) => (w.locked ? w : { hex: '', locked: false }));
+  return { ...s, color: { ...s.color, swatches } };
+}
+
 /** Validate untrusted input into a complete Settings object. Never throws. */
 export function clampSettings(input: unknown): Settings {
   const d = DEFAULT_SETTINGS;
