@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { CV } from '../../src/pipeline/cv';
-import { prepare } from '../../src/pipeline/prepare';
+import { prepare, smoothingParams } from '../../src/pipeline/prepare';
 import { getCv } from '../helpers/cv';
 import { makeImage, shapesImage, solidImage } from '../helpers/images';
 
@@ -119,5 +119,29 @@ describe('prepare', () => {
     const up = flatValue(128, { gamma: 2 }) - 128;
     const down = flatValue(128, { gamma: 0.5 }) - 128;
     expect(up * down).toBeLessThan(0);
+  });
+});
+
+describe('smoothingParams', () => {
+  it('keeps the 10 px/mm values', () => {
+    expect(smoothingParams(50, 10)).toEqual({ diameter: 8, sigmaColor: 60, sigmaSpace: 60, passes: 1, lowDetailMedian: 1 });
+    expect(smoothingParams(0, 10)).toEqual({ diameter: 13, sigmaColor: 110, sigmaSpace: 110, passes: 3, lowDetailMedian: 5 });
+    expect(smoothingParams(100, 10)).toEqual({ diameter: 3, sigmaColor: 10, sigmaSpace: 10, passes: 1, lowDetailMedian: 1 });
+  });
+
+  it('sizes the spatial part in mm, not px', () => {
+    const half = smoothingParams(0, 5);
+    expect(half.diameter).toBe(7); // 13 px at 10 px/mm = 1.3 mm
+    expect(half.sigmaSpace).toBeCloseTo(55, 6);
+    expect(half.sigmaColor).toBe(110); // gray levels do not scale
+    expect(half.lowDetailMedian).toBe(3); // 0.5 mm
+    const fine = smoothingParams(0, 20);
+    expect(fine.diameter).toBe(26);
+    expect(fine.lowDetailMedian).toBe(11);
+  });
+
+  it('never goes below a 3 px filter', () => {
+    expect(smoothingParams(100, 2.4).diameter).toBe(3);
+    expect(smoothingParams(0, 2.4).lowDetailMedian).toBe(1);
   });
 });
