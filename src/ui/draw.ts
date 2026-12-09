@@ -49,20 +49,21 @@ function drawPaths(ctx: CanvasRenderingContext2D, p: Paths, color: string): void
 
 /**
  * Draws a sketch with its origin at the current context origin, pxPerMm canvas units per mm:
- * white paper, then each layer in print order (fills even-odd, strokes at their width, so
- * lineWidth = widthMm * pxPerMm on the canvas), then registration marks. With paper = false the
- * paper is left out (for overlays).
+ * the paper (white unless given; null leaves it out, for overlays), then each layer in print
+ * order (fills even-odd, strokes at their width, so lineWidth = widthMm * pxPerMm on the
+ * canvas), then registration marks.
  */
 export function drawSketch(
   ctx: CanvasRenderingContext2D,
   doc: SketchDoc,
   pxPerMm: number,
-  opts: { paper?: boolean } = {},
+  opts: { paper?: string | null } = {},
 ): void {
+  const paper = opts.paper === undefined ? '#ffffff' : opts.paper;
   ctx.save();
   ctx.scale(pxPerMm, pxPerMm);
-  if (opts.paper ?? true) {
-    ctx.fillStyle = '#ffffff';
+  if (paper !== null) {
+    ctx.fillStyle = paper;
     ctx.fillRect(0, 0, doc.widthMm, doc.heightMm);
   }
   ctx.lineCap = 'butt';

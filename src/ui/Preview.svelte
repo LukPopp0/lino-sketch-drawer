@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { PipelineResult } from '../pipeline/run';
   import type { Photo } from './PhotoInput.svelte';
   import { drawSketch } from './draw';
@@ -9,22 +10,31 @@
     photo,
     printWidthMm,
     mirror,
+    paper,
     status,
+    loadError,
     busy,
     picking,
     onpick,
+    onfile,
   }: {
     result: PipelineResult | null;
     photo: Photo | null;
     printWidthMm: number;
     /** Whether the shown result is mirrored (not the current setting, which may be rendering). */
     mirror: boolean;
+    /** Paper color of the shown result (white in B/W mode). */
+    paper: string;
     status: string;
+    /** Why the image engine could not load, or null. */
+    loadError: string | null;
     busy: boolean;
     /** Label of the swatch waiting for an eyedropper click, or null. */
     picking: string | null;
     /** Eyedropper click at (u, v) in 0..1 of the (unmirrored) photo. */
     onpick: (u: number, v: number) => void;
+    /** A file was dropped on the preview. */
+    onfile: (file: File) => void;
   } = $props();
 
   type ViewMode = 'sketch' | 'original' | 'overlay';
@@ -34,6 +44,8 @@
     { value: 'overlay', label: 'Overlay' },
   ];
   const PAD_PX = 28;
+  /** Opacity of the sketch drawn over the photo in the Overlay view. */
+  const OVERLAY_ALPHA = 0.6;
 
   let view = $state<ViewMode>('sketch');
   let viewport = $state<View>(FIT_VIEW);
@@ -41,6 +53,8 @@
   let ch = $state(0);
   let canvas: HTMLCanvasElement;
   let wrap: HTMLDivElement;
+  /** Scratch canvas for the overlay, so overlapping layers keep one even opacity. */
+  let scratch: HTMLCanvasElement | null = null;
 
   const doc = $derived(result?.doc ?? null);
   /** The sheet being shown, in mm; margin makes room for registration marks. */
@@ -144,12 +158,61 @@
     if (!doc || view === 'original') {
       drawPhoto(1, false);
     } else if (view === 'overlay') {
-      drawPhoto(0.5, mirror);
-      drawSketch(ctx, doc, scale, { paper: false });
+      drawPhoto(1, mirror);
+      scratch ??= document.createElement('canvas');
+      scratch.width = W;
+      scratch.height = H;
+      const sctx = scratch.getContext('2d');
+      if (!sctx) return;
+      sctx.setTransform(dpr, 0, 0, dpr, originX * dpr, originY * dpr);
+      drawSketch(sctx, doc, scale, { paper: null });
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = OVERLAY_ALPHA;
+      ctx.drawImage(scratch, 0, 0);
+      ctx.restore();
     } else {
-      drawSketch(ctx, doc, scale);
+      drawSketch(ctx, doc, scale, { paper });
     }
   });
+
+  // The eyedropper works on the photo: show the Original view while it is on, then go back.
+  let viewBeforePick: ViewMode | null = null;
+  $effect(() => {
+    const on = picking !== null;
+    untrack(() => {
+      if (on && viewBeforePick === null) {
+        viewBeforePick = view;
+        view = 'original';
+      } else if (!on && viewBeforePick !== null) {
+        // Keep a view the person chose meanwhile.
+        if (view === 'original') view = viewBeforePick;
+        viewBeforePick = null;
+      }
+    });
+  });
+
+  // Dropping an image file on the preview opens it.
+  let dropping = $state(false);
+
+  function hasFiles(e: DragEvent): boolean {
+    return e.dataTransfer?.types.includes('Files') ?? false;
+  }
+
+  function ondragover(e: DragEvent): void {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    dropping = true;
+  }
+
+  function ondrop(e: DragEvent): void {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dropping = false;
+    const file = e.dataTransfer?.files[0];
+    if (file) onfile(file);
+  }
 
   // Dragging pans; a click without movement picks a color while the eyedropper is on.
   let drag: { id: number; x: number; y: number; moved: boolean } | null = null;
@@ -219,11 +282,23 @@
     </div>
     <div class="state">
       <span class="busy" class:on={busy} role="status">{busy ? 'Drawing...' : ''}</span>
-      <p class="engine">{status}</p>
+      <p class="engine" role="status">{status}</p>
     </div>
   </div>
 
-  <div class="stage" bind:this={wrap} class:picking={picking !== null} class:grab={sheet !== null}>
+  <div
+    class="stage"
+    bind:this={wrap}
+    class:picking={picking !== null}
+    class:grab={sheet !== null}
+    class:dropping
+    role="presentation"
+    {ondragover}
+    ondragleave={(e) => {
+      if (!wrap.contains(e.relatedTarget as Node | null)) dropping = false;
+    }}
+    {ondrop}
+  >
     <div class="frame" role="img" aria-label={label}>
       <canvas
         bind:this={canvas}
@@ -235,13 +310,20 @@
         onpointercancel={() => (drag = null)}
       ></canvas>
     </div>
-    {#if !photo}
+    {#if !photo && !loadError}
       <div class="empty">
-        <p class="lead">Open a photo to begin.</p>
+        <p class="lead">Open or drop a photo to begin.</p>
         <p>
           Faces, buildings and plants with clear light and shadow work best. Everything happens in this
           browser; nothing is uploaded.
         </p>
+      </div>
+    {/if}
+    {#if loadError}
+      <div class="failed" role="alert">
+        <p class="lead">The image engine could not load.</p>
+        <p>{loadError}</p>
+        <p>Reload the page to try again.</p>
       </div>
     {/if}
     {#if picking !== null}
@@ -329,6 +411,10 @@
   .stage.grab canvas:active {
     cursor: grabbing;
   }
+  .stage.dropping {
+    outline: 3px dashed var(--accent);
+    outline-offset: -8px;
+  }
   .stage.picking canvas {
     cursor: crosshair;
   }
@@ -351,11 +437,26 @@
     color: var(--ink-soft);
     pointer-events: none;
   }
-  .empty p {
+  .failed {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(30rem, calc(100% - 2rem));
+    padding: 1rem 1.25rem;
+    background: var(--paper);
+    border: 1px solid var(--accent);
+    border-radius: 3px;
+    text-align: center;
+  }
+  .empty p,
+  .failed p {
     max-width: 30rem;
     margin: 0.25rem 0;
+    overflow-wrap: anywhere;
   }
-  .empty .lead {
+  .empty .lead,
+  .failed .lead {
     font-size: 1.25rem;
     font-weight: 600;
     color: var(--ink);

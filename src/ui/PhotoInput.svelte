@@ -7,8 +7,11 @@
     name: string;
   }
 
-  /** Larger photos are scaled down first; the pipeline works at 2400 px at most anyway. */
-  const MAX_SIDE_PX = 4000;
+  /**
+   * Photos are scaled down once to this long side (the pipeline's working size cap), so the
+   * engine, the preview and the eyedropper all use the same, smaller copy.
+   */
+  const MAX_SIDE_PX = 2400;
 
   export async function decodePhoto(file: File): Promise<Photo> {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -37,7 +40,12 @@
   async function onchange(): Promise<void> {
     const file = input.files?.[0];
     input.value = ''; // so picking the same file again still fires
-    if (!file) return;
+    if (file) await open(file);
+  }
+
+  /** Opens a photo file (from the file picker or dropped on the preview). */
+  export async function open(file: File): Promise<void> {
+    if (loading) return;
     error = '';
     loading = true;
     try {

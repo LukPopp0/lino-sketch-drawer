@@ -113,3 +113,50 @@ test('turns a photo into B/W and color downloads', async ({ page }) => {
   const pdf = await download(page, 'Download PDF');
   expect(pdf.subarray(0, 4).toString('latin1')).toBe('%PDF');
 });
+
+test('drops a photo on the preview and picks a color from the original view', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/lino-sketch-drawer/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await expect(page.getByText('Engine ready')).toBeVisible({ timeout: RESULT_TIMEOUT });
+
+  const b64 = (await testPng(page)).toString('base64');
+  await page.evaluate((b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'dropped.png', { type: 'image/png' }));
+    const stage = document.querySelector('.stage') as HTMLElement;
+    stage.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    stage.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, b64);
+  await expect(page.getByText('dropped.png, 400 x 300 px')).toBeVisible();
+  await expect(page.getByRole('img', { name: /^Sketch, 4 shades/ })).toBeVisible({ timeout: RESULT_TIMEOUT });
+
+  // The eyedropper shows the photo while it waits for a click, then returns to the sketch.
+  await page.getByRole('radio', { name: 'Color', exact: true }).check();
+  await expect(page.getByRole('img', { name: /^Sketch, 3 colors/ })).toBeVisible({ timeout: RESULT_TIMEOUT });
+  await page.getByRole('button', { name: 'Take color 1 from photo' }).click();
+  await expect(page.getByRole('img', { name: /^Photo, / })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('img', { name: /^Sketch, 3 colors/ })).toBeVisible();
+});
+
+test('reports an image engine that cannot load', async ({ page }) => {
+  await page.context().route('**/assets/opencv-*.js', (route) => route.fulfill({ status: 404, body: '' }));
+  await page.goto('/lino-sketch-drawer/');
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('The image engine could not load.', { timeout: RESULT_TIMEOUT });
+  await expect(alert).toContainText('Reload the page to try again.');
+  await expect(page.getByRole('status').filter({ hasText: 'Image engine failed to load' })).toBeVisible();
+
+  // A photo opened afterwards does not leave the app waiting for a drawing.
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'test.png',
+    mimeType: 'image/png',
+    buffer: await testPng(page),
+  });
+  await expect(page.getByText('test.png, 400 x 300 px')).toBeVisible();
+  await expect(page.getByText('Drawing...')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Download SVG' })).toBeDisabled();
+});

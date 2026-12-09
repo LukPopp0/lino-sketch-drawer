@@ -30,11 +30,15 @@
   /** A render was requested and its result has not arrived yet (includes the debounce). */
   let pending = $state(false);
   const working = $derived(busy || pending);
-  /** Mirror flag of the settings that produced the shown result. */
+  /** Mirror flag and paper color of the settings that produced the shown result. */
   let resultMirror = $state(false);
+  let resultPaper = $state('#ffffff');
   let engine = $state.raw<Engine | null>(null);
+  /** Set when OpenCV could not be loaded: nothing can be drawn until the page is reloaded. */
+  let loadError = $state<string | null>(null);
   let photo = $state.raw<Photo | null>(null);
   let result = $state.raw<PipelineResult | null>(null);
+  let photoInput: PhotoInput;
   /** Swatch index waiting for an eyedropper click. */
   let picking = $state<number | null>(null);
   /** renderKey of the settings last sent to the engine for the current photo. */
@@ -54,8 +58,21 @@
   onMount(() => {
     const worker = createPipelineWorker();
     const e = createEngine(worker);
-    e.onReady(() => (status = 'Engine ready'));
-    e.onError((m) => (status = `Engine failed: ${m}`));
+    let ready = false;
+    e.onReady(() => {
+      ready = true;
+      status = 'Engine ready';
+    });
+    e.onError((m) => {
+      // The engine reports busy = false only after a render started; the debounce may still be pending.
+      pending = false;
+      if (ready) {
+        status = `Engine failed: ${m}`;
+      } else {
+        loadError = m;
+        status = 'Image engine failed to load';
+      }
+    });
     e.onBusy((b) => {
       busy = b;
       if (!b) pending = false;
@@ -63,6 +80,7 @@
     e.onResult((r, s) => {
       result = r;
       resultMirror = s.mirror;
+      resultPaper = s.mode === 'color' ? s.color.paperHex : '#ffffff';
       status = 'Engine ready';
       if (r.palette) syncPalette(r.palette);
     });
@@ -76,7 +94,7 @@
   // Render on every change that affects the output (the engine debounces).
   $effect(() => {
     const s = $settings;
-    if (!engine || !photo) return;
+    if (!engine || !photo || loadError) return;
     const key = renderKey(s);
     if (key === sentKey) return;
     sentKey = key;
@@ -127,6 +145,13 @@
   onkeydown={(e) => {
     if (e.key === 'Escape' && picking !== null) picking = null;
   }}
+  ondragover={(e) => {
+    // A file dropped next to the preview must not make the browser open it instead.
+    if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+  }}
+  ondrop={(e) => {
+    if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+  }}
 />
 
 <div class="app">
@@ -142,7 +167,7 @@
       </div>
     </header>
 
-    <PhotoInput {photo} onphoto={onPhoto} />
+    <PhotoInput bind:this={photoInput} {photo} onphoto={onPhoto} />
     <ModeSwitch mode={$settings.mode} onchange={onMode} />
     {#if $settings.mode === 'bw'}
       <BwPanel settings={$settings} {result} {update} />
@@ -165,10 +190,13 @@
     {photo}
     printWidthMm={$settings.printWidthMm}
     mirror={resultMirror}
+    paper={resultPaper}
     {status}
+    {loadError}
     busy={working}
     picking={pickingLabel}
     onpick={onPick}
+    onfile={(f) => photoInput.open(f)}
   />
 </div>
 

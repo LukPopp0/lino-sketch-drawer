@@ -1,11 +1,12 @@
 <script lang="ts">
   import type { PipelineResult } from '../pipeline/run';
   import { exportFileName, toSvg } from '../export/svg';
-  import { toPdf } from '../export/pdf';
 
   let { result, busy, primary }: { result: PipelineResult | null; busy: boolean; primary: boolean } = $props();
 
   let error = $state('');
+  /** jsPDF is large: it is loaded on the first PDF download. */
+  let loadingPdf = $state(false);
 
   function save(data: string | Uint8Array<ArrayBuffer>, type: string, ext: 'svg' | 'pdf'): void {
     const url = URL.createObjectURL(new Blob([data], { type }));
@@ -19,14 +20,22 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function download(ext: 'svg' | 'pdf'): void {
+  async function download(ext: 'svg' | 'pdf'): Promise<void> {
     if (!result) return;
+    const doc = result.doc;
     error = '';
     try {
-      if (ext === 'svg') save(toSvg(result.doc), 'image/svg+xml', 'svg');
-      else save(toPdf(result.doc) as Uint8Array<ArrayBuffer>, 'application/pdf', 'pdf');
+      if (ext === 'svg') {
+        save(toSvg(doc), 'image/svg+xml', 'svg');
+      } else {
+        loadingPdf = true;
+        const { toPdf } = await import('../export/pdf');
+        save(toPdf(doc) as Uint8Array<ArrayBuffer>, 'application/pdf', 'pdf');
+      }
     } catch (e) {
       error = `Could not create the ${ext.toUpperCase()} file: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      loadingPdf = false;
     }
   }
 </script>
@@ -37,7 +46,7 @@
     <button type="button" class="btn" class:primary disabled={!result || busy} onclick={() => download('svg')}>
       Download SVG
     </button>
-    <button type="button" class="btn" class:primary disabled={!result || busy} onclick={() => download('pdf')}>
+    <button type="button" class="btn" class:primary disabled={!result || busy || loadingPdf} onclick={() => download('pdf')}>
       Download PDF
     </button>
   </div>
