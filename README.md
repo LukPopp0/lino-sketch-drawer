@@ -48,3 +48,18 @@ npm run e2e      # end-to-end tests (playwright, chromium and firefox)
 ```
 
 Run `npx playwright install chromium firefox` once before the first `npm run e2e`.
+
+### Output quality checks
+
+`scripts/refs/` holds public-domain reference photos (see `SOURCES.md`). To judge a change to
+the pipeline, render them on `main` and on your branch and compare:
+
+```
+node scripts/refs.mjs render /tmp/before [extra photo ...]   # on main
+node scripts/refs.mjs render /tmp/after  [extra photo ...]   # on the branch
+node scripts/refs.mjs compare /tmp/before /tmp/after /tmp/compare.png
+```
+
+Use a new folder for each render (or one an earlier render made; its old renders are replaced).
+`scripts/stages.render.ts` dumps the stages of one photo (prepared image, labels before and
+after cleanup, thresholds); see the comment at its top.
