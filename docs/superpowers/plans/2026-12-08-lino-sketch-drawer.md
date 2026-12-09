@@ -25,6 +25,10 @@
 
 - OpenCV.js 5.0 has no `pyrMeanShiftFiltering`; very low detail uses repeated `bilateralFilter` passes plus a median blur instead.
 - PDF is drawn directly with jsPDF from `SketchDoc` (paths with even-odd fill, stroked lines); `svg2pdf.js` is not needed.
+- Automatic hatching derives from the shade index, not the band's mean tone: shade i of N gets the evenly spaced target darkness 1 - i / (N - 1). Manual shades keep their values, but a line or gap below the min line/gap is raised to it when drawn, with a warning.
+- Registration marks (ruling R10): a cross centered 6 mm outside each image corner along the diagonal, arms 6 mm long in total (+-3 mm), 0.3 mm stroke, so they fit the 10 mm margin that SVG and PDF add when marks are present.
+- Outlines leave out the image border (ruling R13): only borders between bands are outlined, not the edge of the picture.
+- Automatic inks are sorted light to dark (ruling R14), so the default print order is lightest ink first, the usual order for reduction and separate-block printing.
 
 ## Review Focus
 
