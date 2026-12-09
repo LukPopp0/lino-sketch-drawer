@@ -83,7 +83,10 @@ The mode is picked first; the controls below it change with the mode.
   print size makes two shades indistinguishable, the UI says so.
 - Per shade: style (parallel lines / cross-hatch), spacing, line width;
   defaults derived from the shade's tone. One global hatch angle.
-- Threshold between shades: automatic (equal-count quantiles), each one
+- Threshold between shades: automatic (multi-level Otsu: the split with
+  the least tone variance inside each shade, so a large flat sky or
+  background stays one shade; changed 2026-12-09 from equal-count
+  quantiles, which cut through the largest flat area), each one
   adjustable.
 
 ### Color
