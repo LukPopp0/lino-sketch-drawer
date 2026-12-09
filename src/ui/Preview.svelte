@@ -2,6 +2,7 @@
   import type { PipelineResult } from '../pipeline/run';
   import type { Photo } from './PhotoInput.svelte';
   import { drawSketch } from './draw';
+  import { FIT_VIEW, placement, zoomAt as zoomView, type Frame, type View } from './view';
 
   let {
     result,
@@ -16,6 +17,7 @@
     result: PipelineResult | null;
     photo: Photo | null;
     printWidthMm: number;
+    /** Whether the shown result is mirrored (not the current setting, which may be rendering). */
     mirror: boolean;
     status: string;
     busy: boolean;
@@ -25,21 +27,16 @@
     onpick: (u: number, v: number) => void;
   } = $props();
 
-  type View = 'sketch' | 'original' | 'overlay';
-  const views: { value: View; label: string }[] = [
+  type ViewMode = 'sketch' | 'original' | 'overlay';
+  const views: { value: ViewMode; label: string }[] = [
     { value: 'sketch', label: 'Sketch' },
     { value: 'original', label: 'Original' },
     { value: 'overlay', label: 'Overlay' },
   ];
   const PAD_PX = 28;
-  const MIN_ZOOM = 0.25;
-  const MAX_ZOOM = 40;
 
-  let view = $state<View>('sketch');
-  /** Zoom relative to "fit"; pan in CSS px from the centered position. */
-  let zoom = $state(1);
-  let panX = $state(0);
-  let panY = $state(0);
+  let view = $state<ViewMode>('sketch');
+  let viewport = $state<View>(FIT_VIEW);
   let cw = $state(0);
   let ch = $state(0);
   let canvas: HTMLCanvasElement;
@@ -60,9 +57,11 @@
         )
       : 1,
   );
-  const scale = $derived(fitScale * zoom);
-  const originX = $derived(sheet ? (cw - sheet.w * scale) / 2 + panX : 0);
-  const originY = $derived(sheet ? (ch - sheet.h * scale) / 2 + panY : 0);
+  const frame = $derived<Frame>({ width: cw, height: ch, sheetW: sheet?.w ?? 0, sheetH: sheet?.h ?? 0, fitScale });
+  const place = $derived(placement(viewport, frame));
+  const scale = $derived(place.scale);
+  const originX = $derived(place.x);
+  const originY = $derived(place.y);
   const showSketch = $derived(doc !== null && view !== 'original');
 
   const label = $derived.by(() => {
@@ -73,22 +72,12 @@
     return `${view === 'overlay' ? 'Sketch over photo' : 'Sketch'}, ${what}, ${size}`;
   });
 
-  export function fit(): void {
-    zoom = 1;
-    panX = 0;
-    panY = 0;
+  function fit(): void {
+    viewport = FIT_VIEW;
   }
 
-  /** Zooms by factor keeping the canvas point (mx, my) in place. */
   function zoomAt(factor: number, mx: number, my: number): void {
-    if (!sheet) return;
-    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor));
-    const wx = (mx - originX) / scale;
-    const wy = (my - originY) / scale;
-    const s2 = fitScale * next;
-    zoom = next;
-    panX = mx - wx * s2 - (cw - sheet.w * s2) / 2;
-    panY = my - wy * s2 - (ch - sheet.h * s2) / 2;
+    if (sheet) viewport = zoomView(viewport, frame, factor, mx, my);
   }
 
   $effect(() => {
@@ -177,8 +166,7 @@
     const dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
-    panX += dx;
-    panY += dy;
+    viewport = { ...viewport, panX: viewport.panX + dx, panY: viewport.panY + dy };
     drag.x = e.clientX;
     drag.y = e.clientY;
   }
@@ -217,7 +205,7 @@
       >
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" /></svg>
       </button>
-      <output class="pct" aria-label="Zoom">{Math.round(zoom * 100)}%</output>
+      <output class="pct" aria-label="Zoom">{Math.round(viewport.zoom * 100)}%</output>
       <button
         type="button"
         class="btn icon"
@@ -240,6 +228,7 @@
       <canvas
         bind:this={canvas}
         style="width: {cw}px; height: {ch}px"
+        data-sheet={sheet ? [originX, originY, sheet.w * scale, sheet.h * scale].join(' ') : ''}
         {onpointerdown}
         {onpointermove}
         {onpointerup}
