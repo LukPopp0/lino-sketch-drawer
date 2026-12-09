@@ -22,7 +22,7 @@
   const thresholdHint = $derived.by(() => {
     if (bw.thresholds !== null) return 'Set by hand';
     if (autoThresholds && result?.thresholdMethod === 'even') return 'Automatic (evenly spaced)';
-    return 'Automatic (equal areas)';
+    return 'Automatic (tone groups)';
   });
 
   const styles: { value: HatchStyle; label: string }[] = [

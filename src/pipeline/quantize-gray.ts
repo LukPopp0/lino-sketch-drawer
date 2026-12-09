@@ -14,40 +14,70 @@ export function normalizeThresholds(input: number[]): number[] {
   return t;
 }
 
-/** How automatic thresholds were chosen: equal-area quantiles or the even-spacing fallback. */
-export type ThresholdMethod = 'quantile' | 'even';
+/** How automatic thresholds were chosen: multi-level Otsu or the even-spacing fallback. */
+export type ThresholdMethod = 'otsu' | 'even';
 
 function evenThresholds(shades: number): number[] {
   return Array.from({ length: shades - 1 }, (_, j) => Math.round((255 * (j + 1)) / shades));
 }
 
-/** Equal-count quantiles of a 256-bin histogram (or even spacing where those fail). */
-function quantileThresholds(
-  hist: Uint32Array,
-  total: number,
+/**
+ * Multi-level Otsu: the thresholds that split the 256-bin histogram into `shades` bands with
+ * the least total variance inside the bands, so each band holds one group of similar tones
+ * (a large flat sky or background stays in one band instead of being cut to equalise areas).
+ * Exact, by dynamic programming over the bins. A band is the gray range [t[k-1], t[k]).
+ * Falls back to even spacing when the photo has fewer distinct tones than shades.
+ */
+export function otsuThresholds(
+  hist: ArrayLike<number>,
   shades: number,
 ): { thresholds: number[]; method: ThresholdMethod } {
-  const even = { thresholds: evenThresholds(shades), method: 'even' as const };
-  // One gray value holding a whole band's share (flat or dominant background)
-  // makes quantiles meaningless: space the thresholds evenly instead.
-  let maxBin = 0;
-  for (let g = 0; g < 256; g++) maxBin = Math.max(maxBin, hist[g]);
-  if (maxBin * shades >= total) return even;
-
-  const out: number[] = [];
-  for (let i = 1; i < shades; i++) {
-    // smallest g with (count of pixels with gray < g) * shades >= i * total
-    let below = 0;
-    let g = 0;
-    while (g < 255 && below * shades < i * total) {
-      below += hist[g];
-      g++;
-    }
-    out.push(g);
+  const L = 256;
+  // Prefix sums of counts and of gray * count; a band [a, b) scores sum^2 / count, and
+  // maximising the total score minimises the within-band variance.
+  const n = new Float64Array(L + 1);
+  const s = new Float64Array(L + 1);
+  for (let g = 0; g < L; g++) {
+    n[g + 1] = n[g] + hist[g];
+    s[g + 1] = s[g] + g * hist[g];
   }
-  // Safety net: colliding quantiles fall back to even spacing.
-  for (let i = 1; i < out.length; i++) if (out[i] <= out[i - 1]) return even;
-  return { thresholds: out, method: 'quantile' };
+  const score = (a: number, b: number): number => {
+    const c = n[b] - n[a];
+    if (c <= 0) return 0;
+    const t = s[b] - s[a];
+    return (t * t) / c;
+  };
+  // best[k][j]: best score for bins [0, j) in k + 1 bands; from[k][j]: start of the last band.
+  let best = new Float64Array(L + 1);
+  for (let j = 0; j <= L; j++) best[j] = score(0, j);
+  const from: Int32Array[] = [];
+  for (let k = 1; k < shades; k++) {
+    const next = new Float64Array(L + 1).fill(-Infinity);
+    const arg = new Int32Array(L + 1);
+    for (let j = k + 1; j <= L; j++) {
+      for (let i = k; i < j; i++) {
+        const v = best[i] + score(i, j);
+        if (v > next[j]) {
+          next[j] = v;
+          arg[j] = i;
+        }
+      }
+    }
+    best = next;
+    from.push(arg);
+  }
+  const out: number[] = [];
+  let j = L;
+  for (let k = shades - 2; k >= 0; k--) {
+    j = from[k][j];
+    out.unshift(j);
+  }
+  // An empty band means the photo has fewer distinct tones than shades.
+  const edges = [0, ...out, L];
+  for (let k = 0; k + 1 < edges.length; k++) {
+    if (n[edges[k + 1]] - n[edges[k]] <= 0) return { thresholds: evenThresholds(shades), method: 'even' };
+  }
+  return { thresholds: out, method: 'otsu' };
 }
 
 export function quantizeGray(
@@ -66,7 +96,7 @@ export function quantizeGray(
       // Missing or wrong-length supplied thresholds fall back to automatic ones.
       const hist = new Uint32Array(256);
       for (let i = 0; i < px.length; i++) hist[px[i]]++;
-      ({ thresholds: raw, method } = quantileThresholds(hist, px.length, shades));
+      ({ thresholds: raw, method } = otsuThresholds(hist, shades));
     }
     const t = normalizeThresholds(raw);
     const data = new Uint8Array(px.length);

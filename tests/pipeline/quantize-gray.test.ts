@@ -98,8 +98,45 @@ describe('quantizeGray', () => {
     }
   });
 
+  it('gives each tone cluster its own band, whatever its size', () => {
+    // 60 % bright background, 30 % mid gray subject, 10 % dark detail (small noise in each).
+    const w = 500;
+    const h = 40;
+    const tone = (x: number) => (x < 300 ? 230 : x < 450 ? 140 : 40);
+    const img = makeImage(w, h, (x, y) => {
+      const v = tone(x) + ((x * 7 + y * 13) % 11) - 5;
+      return [v, v, v, 255];
+    });
+    const { labels } = run(img, 3, null);
+    const bandOf = (x0: number, x1: number) => {
+      const seen = new Set<number>();
+      for (let y = 0; y < h; y++) for (let x = x0; x < x1; x++) seen.add(labels.data[y * w + x]);
+      return [...seen];
+    };
+    // Equal-count quantiles would cut the 60 % background in two.
+    expect(bandOf(5, 295)).toEqual([2]);
+    expect(bandOf(305, 445)).toEqual([1]);
+    expect(bandOf(455, 500)).toEqual([0]);
+  });
+
+  it('keeps a dominant smooth background in one band and splits the subject', () => {
+    // Portrait-like: 70 % background in a narrow light range, the rest spread over the darks.
+    const w = 1000;
+    const h = 20;
+    const img = makeImage(w, h, (x) => {
+      const v = x < 700 ? 228 + Math.round((x / 699) * 14) : 30 + Math.round(((x - 700) / 299) * 140);
+      return [v, v, v, 255];
+    });
+    const { labels, thresholds } = run(img, 4, null);
+    for (let x = 5; x < 695; x++) expect(labels.data[x]).toBe(3);
+    const subject = new Set<number>();
+    for (let x = 705; x < w; x++) subject.add(labels.data[x]);
+    expect([...subject].sort()).toEqual([0, 1, 2]);
+    expect(increasing(thresholds)).toBe(true);
+  });
+
   it('reports how the thresholds were chosen', () => {
-    expect(run(gradientImage(400, 10), 4, null).method).toBe('quantile');
+    expect(run(gradientImage(400, 10), 4, null).method).toBe('otsu');
     expect(run(solidImage(100, 100, [128, 128, 128, 255]), 4, null).method).toBe('even');
     expect(run(gradientImage(400, 10), 3, [200, 50]).method).toBeNull();
   });

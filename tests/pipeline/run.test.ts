@@ -503,10 +503,10 @@ describe('dirtyFrom and unlocked swatches', () => {
 });
 
 describe('Pipeline threshold method', () => {
-  it('reports quantile, even spacing, or null for supplied thresholds and color mode', () => {
+  it('reports otsu, even spacing, or null for supplied thresholds and color mode', () => {
     const p = new Pipeline(cv);
     p.setImage(gradientImage(400, 200));
-    expect(p.run(DEFAULT_SETTINGS).thresholdMethod).toBe('quantile');
+    expect(p.run(DEFAULT_SETTINGS).thresholdMethod).toBe('otsu');
     expect(p.run(withS((s) => (s.bw.thresholds = [60, 120, 180]))).thresholdMethod).toBeNull();
     expect(p.run(colorS()).thresholdMethod).toBeNull();
     p.setImage(solidImage(200, 100, [128, 128, 128, 255]));
