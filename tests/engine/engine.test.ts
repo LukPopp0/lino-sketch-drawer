@@ -18,6 +18,9 @@ class FakeWorker {
   emit(res: Res): void {
     this.listeners.message?.forEach((cb) => cb({ data: res } as unknown as Event));
   }
+  emitMessageError(): void {
+    this.listeners.messageerror?.forEach((cb) => cb({} as Event));
+  }
   emitError(message: string): void {
     this.listeners.error?.forEach((cb) => cb({ message } as unknown as Event));
   }
@@ -59,18 +62,35 @@ describe('engine', () => {
     expect(w.renders()).toHaveLength(1);
   });
 
-  it('drops stale results', () => {
+  it('keeps one render in flight and sends the latest queued settings after the answer', () => {
+    const { w, engine, results, busy } = setup();
+    w.emit({ type: 'ready' });
+    engine.setImage(img());
+    engine.render({ ...DEFAULT_SETTINGS, detail: 1 });
+    vi.advanceTimersByTime(100);
+    engine.render({ ...DEFAULT_SETTINGS, detail: 2 });
+    vi.advanceTimersByTime(100);
+    engine.render({ ...DEFAULT_SETTINGS, detail: 3 });
+    vi.advanceTimersByTime(100);
+    expect(w.renders()).toHaveLength(1);
+    w.emit({ type: 'result', id: w.renders()[0].id, result: fakeResult('first') });
+    expect(w.renders()).toHaveLength(2);
+    expect(w.renders()[1].settings.detail).toBe(3);
+    expect(busy).toEqual([true]);
+    w.emit({ type: 'result', id: w.renders()[1].id, result: fakeResult('last') });
+    expect(results).toEqual([fakeResult('first'), fakeResult('last')]);
+    expect(busy).toEqual([true, false]);
+  });
+
+  it('drops results for ids older than the newest render', () => {
     const { w, engine, results } = setup();
     w.emit({ type: 'ready' });
     engine.setImage(img());
     engine.render(DEFAULT_SETTINGS);
     vi.advanceTimersByTime(100);
-    engine.render(DEFAULT_SETTINGS);
-    vi.advanceTimersByTime(100);
-    const [a, b] = w.renders().map((m) => m.id);
-    w.emit({ type: 'result', id: b, result: fakeResult('new') });
-    w.emit({ type: 'result', id: a, result: fakeResult('old') });
-    expect(results).toEqual([fakeResult('new')]);
+    engine.setImage(img());
+    w.emit({ type: 'result', id: w.renders()[0].id, result: fakeResult('old') });
+    expect(results).toEqual([]);
   });
 
   it('reports errors and clears busy', () => {
@@ -122,22 +142,16 @@ describe('engine', () => {
     expect(w.renders().map((m) => m.settings.detail)).toEqual([3]);
   });
 
-  it('drops a stale error and stays busy while superseded', () => {
-    const { w, engine, errors, results, busy } = setup();
+  it('drops a stale error from an earlier image', () => {
+    const { w, engine, errors } = setup();
     w.emit({ type: 'ready' });
     engine.setImage(img());
     engine.render(DEFAULT_SETTINGS);
     vi.advanceTimersByTime(100);
-    engine.render(DEFAULT_SETTINGS);
-    vi.advanceTimersByTime(100);
-    const [a, b] = w.renders().map((m) => m.id);
-    w.emit({ type: 'error', id: a, message: 'old' });
-    w.emit({ type: 'result', id: a, result: fakeResult('old') });
+    const id = w.renders()[0].id;
+    engine.setImage(img());
+    w.emit({ type: 'error', id, message: 'old' });
     expect(errors).toEqual([]);
-    expect(results).toEqual([]);
-    expect(busy).toEqual([true]);
-    w.emit({ type: 'result', id: b, result: fakeResult('new') });
-    expect(busy).toEqual([true, false]);
   });
 
   it('delivers an id-0 load error even after renders were sent', () => {
@@ -158,16 +172,42 @@ describe('engine', () => {
     expect(n).toBe(1);
   });
 
-  it('setImage drops a result still in flight for the old image', () => {
-    const { w, engine, results } = setup();
+  it('setImage re-sends the last settings for the new image', () => {
+    const { w, engine } = setup();
+    w.emit({ type: 'ready' });
+    engine.setImage(img());
+    engine.render({ ...DEFAULT_SETTINGS, detail: 42 });
+    vi.advanceTimersByTime(100);
+    w.emit({ type: 'result', id: w.renders()[0].id, result: fakeResult('a') });
+    engine.setImage(img());
+    expect(w.renders()).toHaveLength(2);
+    expect(w.renders()[1].settings.detail).toBe(42);
+  });
+
+  it('setImage without a prior render sends no render', () => {
+    const { w, engine } = setup();
+    w.emit({ type: 'ready' });
+    engine.setImage(img());
+    expect(w.renders()).toHaveLength(0);
+  });
+
+  it('reports a load failure only once', () => {
+    const { w, errors } = setup();
+    w.emit({ type: 'error', id: 0, message: 'load failed' });
+    w.emit({ type: 'error', id: 5, message: 'later' });
+    w.emit({ type: 'error', id: 0, message: 'again' });
+    expect(errors).toEqual(['load failed']);
+  });
+
+  it('messageerror fails the in-flight render and clears busy', () => {
+    const { w, engine, errors, busy } = setup();
     w.emit({ type: 'ready' });
     engine.setImage(img());
     engine.render(DEFAULT_SETTINGS);
     vi.advanceTimersByTime(100);
-    const id = w.renders()[0].id;
-    engine.setImage(img());
-    w.emit({ type: 'result', id, result: fakeResult('old image') });
-    expect(results).toEqual([]);
+    w.emitMessageError();
+    expect(errors).toHaveLength(1);
+    expect(busy).toEqual([true, false]);
   });
 
   it('dispose cancels the debounce and silences callbacks', () => {

@@ -3,9 +3,15 @@ import type { PipelineResult } from '../pipeline/run';
 import type { Req, Res } from '../worker/protocol';
 
 export interface Engine {
-  /** Takes ownership: the ImageData buffer is transferred to the worker and must not be used afterwards. */
+  /**
+   * Takes ownership: the ImageData buffer is transferred to the worker and must not be used afterwards.
+   * If render() was ever called, the last settings are re-sent automatically for the new image.
+   */
   setImage(img: ImageData): void;
-  /** Debounced. Queued until the worker is ready and an image is set; only the latest settings are kept. */
+  /**
+   * Debounced. At most one render is in flight; while one runs, or before the worker is ready
+   * and an image is set, only the latest settings are kept and sent when possible.
+   */
   render(s: Settings): void;
   onResult(cb: (r: PipelineResult) => void): void;
   onError(cb: (m: string) => void): void;
@@ -37,6 +43,9 @@ export function createEngine(
   let newestRenderId = 0;
   let busy = false;
   let queued: Settings | null = null;
+  let lastSettings: Settings | null = null;
+  let inFlight: number | null = null;
+  let loadFailed = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
@@ -51,18 +60,19 @@ export function createEngine(
   };
 
   const send = (s: Settings): void => {
-    if (!ready || !hasImage) {
+    if (!ready || !hasImage || inFlight !== null) {
       queued = s;
       return;
     }
     queued = null;
     newestRenderId = nextId++;
+    inFlight = newestRenderId;
     setBusy(true);
     const msg: Req = { type: 'render', id: newestRenderId, settings: s };
     worker.postMessage(msg);
   };
   const flush = (): void => {
-    if (queued && ready && hasImage) send(queued);
+    if (queued) send(queued);
   };
 
   worker.addEventListener('message', (ev: Event) => {
@@ -73,18 +83,39 @@ export function createEngine(
       readyCbs.forEach((cb) => cb());
       flush();
     } else if (res.type === 'result') {
+      // Safety net: results for superseded ids or an earlier image are dropped.
       if (res.id < newestRenderId) return;
-      setBusy(false);
+      inFlight = null;
       resultCbs.forEach((cb) => cb(res.result));
+      if (queued) flush();
+      else setBusy(false);
     } else if (res.type === 'error') {
-      // Errors for superseded renders are stale; id 0 (load failure) always counts.
-      if (res.id !== 0 && res.id < newestRenderId) return;
+      if (res.id === 0) {
+        // Load failure: report once, then stay quiet.
+        if (loadFailed) return;
+        loadFailed = true;
+        inFlight = null;
+        queued = null;
+        fail(res.message);
+        return;
+      }
+      if (loadFailed || res.id < newestRenderId) return;
+      inFlight = null;
       fail(res.message);
+      flush();
     }
   });
-  worker.addEventListener('error', (ev: Event) => {
+  const failInFlight = (m: string): void => {
     if (disposed) return;
-    fail((ev as ErrorEvent).message || 'Worker error');
+    inFlight = null;
+    queued = null;
+    fail(m);
+  };
+  worker.addEventListener('error', (ev: Event) => {
+    failInFlight((ev as ErrorEvent).message || 'Worker error');
+  });
+  worker.addEventListener('messageerror', () => {
+    failInFlight('Worker message could not be deserialized');
   });
 
   return {
@@ -93,13 +124,17 @@ export function createEngine(
       hasImage = true;
       // A result still in flight belongs to the previous image.
       newestRenderId = nextId;
+      inFlight = null;
       setBusy(false);
       const msg: Req = { type: 'image', id: nextId++, image: img };
       worker.postMessage(msg, [img.data.buffer]);
+      // A pending debounce will send the newest settings itself.
+      if (!timer && lastSettings && !queued) queued = lastSettings;
       flush();
     },
     render(s) {
       if (disposed) return;
+      lastSettings = s;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
