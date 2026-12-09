@@ -98,6 +98,9 @@ test('turns a photo into B/W and color downloads', async ({ page }) => {
   const shades = page.getByLabel('Shades', { exact: true });
   await shades.fill('3');
   await shades.press('Enter');
+  // Right after the change the old result must not be downloadable.
+  await expect(page.getByRole('button', { name: 'Download SVG' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download PDF' })).toBeDisabled();
   await expect(page.getByRole('slider', { name: /^Threshold/ })).toHaveCount(2, { timeout: RESULT_TIMEOUT });
   await expect(page.getByRole('img', { name: /^Sketch, 3 shades/ })).toBeVisible({ timeout: RESULT_TIMEOUT });
   const svg = (await download(page, 'Download SVG')).toString('utf8');

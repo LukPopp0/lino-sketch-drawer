@@ -2,7 +2,13 @@
   import type { PipelineResult } from '../pipeline/run';
   import { exportFileName, toSvg } from '../export/svg';
 
-  let { result, busy, primary }: { result: PipelineResult | null; busy: boolean; primary: boolean } = $props();
+  let {
+    result,
+    busy,
+    primary,
+    renderError = null,
+  }: { result: PipelineResult | null; busy: boolean; primary: boolean; renderError?: string | null } = $props();
+  const locked = $derived(!result || busy || renderError !== null);
 
   let error = $state('');
   /** jsPDF is large: it is loaded on the first PDF download. */
@@ -43,15 +49,17 @@
 <section class="section" aria-labelledby="dl-heading">
   <h2 id="dl-heading">Download</h2>
   <div class="actions">
-    <button type="button" class="btn" class:primary disabled={!result || busy} onclick={() => download('svg')}>
+    <button type="button" class="btn" class:primary disabled={locked} onclick={() => download('svg')}>
       Download SVG
     </button>
-    <button type="button" class="btn" class:primary disabled={!result || busy || loadingPdf} onclick={() => download('pdf')}>
+    <button type="button" class="btn" class:primary disabled={locked || loadingPdf} onclick={() => download('pdf')}>
       Download PDF
     </button>
   </div>
   <p class="hint" aria-live="polite">
-    {#if error}
+    {#if renderError}
+      <span class="error">The drawing failed: {renderError}</span>
+    {:else if error}
       <span class="error">{error}</span>
     {:else if !result}
       Available once the preview is drawn.

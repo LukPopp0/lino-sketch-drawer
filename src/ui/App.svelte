@@ -5,6 +5,7 @@
   import type { PipelineResult } from '../pipeline/run';
   import type { Mode } from '../model/settings';
   import { createSettingsStore, renderKey, type SettingsUpdate } from './settings-store';
+  import { pendingAfterResult } from './pending';
   import { averageColor } from './eyedropper';
   import PhotoInput, { type Photo } from './PhotoInput.svelte';
   import ModeSwitch from './ModeSwitch.svelte';
@@ -30,6 +31,8 @@
   /** A render was requested and its result has not arrived yet (includes the debounce). */
   let pending = $state(false);
   const working = $derived(busy || pending);
+  /** Message of the last failed render; downloads stay locked until the next result. */
+  let renderError = $state<string | null>(null);
   /** Mirror flag and paper color of the settings that produced the shown result. */
   let resultMirror = $state(false);
   let resultPaper = $state('#ffffff');
@@ -67,6 +70,7 @@
       // The engine reports busy = false only after a render started; the debounce may still be pending.
       pending = false;
       if (ready) {
+        renderError = m;
         status = `Engine failed: ${m}`;
       } else {
         loadError = m;
@@ -75,10 +79,11 @@
     });
     e.onBusy((b) => {
       busy = b;
-      if (!b) pending = false;
     });
     e.onResult((r, s) => {
       result = r;
+      renderError = null;
+      pending = pendingAfterResult(pending, renderKey(s), sentKey);
       resultMirror = s.mirror;
       resultPaper = s.mode === 'color' ? s.color.paperHex : '#ffffff';
       status = 'Engine ready';
@@ -99,6 +104,7 @@
     if (key === sentKey) return;
     sentKey = key;
     pending = true;
+    renderError = null;
     engine.render(s);
   });
 
@@ -182,7 +188,7 @@
       />
     {/if}
     <SharedPanel settings={$settings} {update} onreset={() => settings.reset()} />
-    <Downloads {result} busy={working} primary={photo !== null} />
+    <Downloads {result} busy={working} {renderError} primary={photo !== null} />
   </aside>
 
   <Preview
