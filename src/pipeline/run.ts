@@ -26,6 +26,9 @@ export type Stage = 'prepare' | 'quantize' | 'cleanup' | 'render';
 
 const STAGES: Stage[] = ['prepare', 'quantize', 'cleanup', 'render'];
 
+/** Regions smaller than this many times the minimum area get no outline. */
+export const OUTLINE_MIN_AREA_FACTOR = 10;
+
 export interface PipelineResult {
   doc: SketchDoc;
   thresholds: number[] | null;
@@ -258,7 +261,11 @@ export class Pipeline {
       items.push(...segmentsToStrokes(segs, pxPerMm, sh.widthMm));
     }
     if (s.outlines) {
-      items.push(...traceOutlines(this.cv, labels, shades - 1, pxPerMm, s.minLineMm, tolPx));
+      // Hatched shades own their borders; regions under OUTLINE_MIN_AREA_FACTOR x the minimum
+      // area keep their fill or hatch but get no outline.
+      const minAreaPx = OUTLINE_MIN_AREA_FACTOR * s.minAreaMm2 * pxPerMm * pxPerMm;
+      const hatched = (l: number) => l > 0 && l < shades - 1;
+      items.push(...traceOutlines(this.cv, labels, hatched, pxPerMm, s.minLineMm, tolPx, minAreaPx));
     }
     const layer: Layer = { id: 'sketch', name: 'Sketch', colorHex: '#000000', empty: false, items };
     return {

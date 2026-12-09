@@ -70,84 +70,89 @@ export function traceFills(cv: CV, mask: Mask, pxPerMm: number, tolPx: number): 
   }
 }
 
-/** True when segment a-b runs along one side of a width x height px image. */
-function onBorder(ax: number, ay: number, bx: number, by: number, width: number, height: number): boolean {
-  const lo = 0.5;
-  const hiX = width - 1.5;
-  const hiY = height - 1.5;
-  return (
-    (ax <= lo && bx <= lo) || (ax >= hiX && bx >= hiX) || (ay <= lo && by <= lo) || (ay >= hiY && by >= hiY)
-  );
-}
-
-/**
- * Splits a closed contour (flat px coordinates) into the parts that do not run along the image
- * border. Returns the closed ring itself when no segment lies on the border, otherwise open
- * polylines. The image edge is not a carved line, so it gets no outline.
- */
-function withoutBorder(flat: number[], width: number, height: number): { points: number[]; closed: boolean }[] {
-  const n = flat.length / 2;
-  const on = (i: number): boolean => {
-    const j = (i + 1) % n;
-    return onBorder(flat[2 * i], flat[2 * i + 1], flat[2 * j], flat[2 * j + 1], width, height);
-  };
-  let first = -1;
-  for (let i = 0; i < n && first < 0; i++) if (on(i)) first = i;
-  if (first < 0) return [{ points: flat, closed: true }];
-  const parts: { points: number[]; closed: boolean }[] = [];
-  let cur: number[] = [];
-  // Start right after a border segment so no kept run wraps around the start.
-  for (let k = 1; k <= n; k++) {
-    const i = (first + k) % n;
-    if (on(i)) {
-      if (cur.length >= 4) parts.push({ points: cur, closed: false });
-      cur = [];
-      continue;
-    }
-    const j = (i + 1) % n;
-    if (cur.length === 0) cur.push(flat[2 * i], flat[2 * i + 1]);
-    cur.push(flat[2 * j], flat[2 * j + 1]);
+/** Simplifies an open or closed run of px points; returns flat [x0, y0, ...]. */
+function simplifyRun(cv: CV, flat: number[], closed: boolean, tolPx: number): number[] {
+  const pts = cv.matFromArray(flat.length / 2, 1, cv.CV_32SC2, flat);
+  const approx = new cv.Mat();
+  try {
+    cv.approxPolyDP(pts, approx, tolPx, closed);
+    return Array.from(approx.data32S);
+  } finally {
+    pts.delete();
+    approx.delete();
   }
-  if (cur.length >= 4) parts.push({ points: cur, closed: false });
-  return parts;
 }
 
 /**
- * Outline strokes around every label region except skipLabel. Parts of a region's contour that
- * run along the image border are left out, so such contours become open polylines.
+ * Outline strokes along the borders of the `owner` labels' regions (0 = darkest).
+ *
+ * - Each border is drawn once, by its darker side: a pixel run of an owner region's contour is
+ *   kept only where the neighbour across it is a lighter label. A border between two owner
+ *   labels therefore gets one line, and a border towards a darker label (for example a solid
+ *   black fill, whose edge is already crisp) gets none from this side.
+ * - Contours enclosing less than `minAreaPx` get no outline: in textured parts of a photo the
+ *   bands form many small regions, and outlining them all prints as a black mass.
+ * - The image border is not a carved line, so it gets no outline; contours touching it become
+ *   open polylines.
  */
 export function traceOutlines(
   cv: CV,
   labels: LabelMap,
-  skipLabel: number,
+  owner: (label: number) => boolean,
   pxPerMm: number,
   widthMm: number,
   tolPx: number,
+  minAreaPx = 0,
 ): StrokeLine[] {
+  const { width: w, height: h, data: lab } = labels;
   const out: StrokeLine[] = [];
   for (let label = 0; label < labels.count; label++) {
-    if (label === skipLabel) continue;
-    const mask: Mask = {
-      width: labels.width,
-      height: labels.height,
-      data: new Uint8Array(labels.data.length),
-    };
-    for (let i = 0; i < labels.data.length; i++) mask.data[i] = labels.data[i] === label ? 1 : 0;
+    if (!owner(label)) continue;
+    const mask: Mask = { width: w, height: h, data: new Uint8Array(lab.length) };
+    for (let i = 0; i < lab.length; i++) mask.data[i] = lab[i] === label ? 1 : 0;
     const mat = maskToMat(cv, mask);
     const contours = new cv.MatVector();
     const hierarchy = new cv.Mat();
+    // A boundary pixel is kept when a 4-neighbour across the border is lighter and the
+    // pixel is not on the image edge.
+    const keep = (x: number, y: number): boolean => {
+      if (x <= 0 || y <= 0 || x >= w - 1 || y >= h - 1) return false;
+      const i = y * w + x;
+      return lab[i - 1] > label || lab[i + 1] > label || lab[i - w] > label || lab[i + w] > label;
+    };
     try {
-      cv.findContours(mat, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
-      for (let i = 0; i < contours.size(); i++) {
-        const c = contours.get(i);
+      cv.findContours(mat, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_NONE);
+      for (let c = 0; c < contours.size(); c++) {
+        const contour = contours.get(c);
         try {
-          const flat = simplified(cv, c, tolPx);
-          if (flat.length < 6) continue;
-          for (const part of withoutBorder(flat, labels.width, labels.height)) {
-            out.push({ kind: 'stroke', points: toRing(part.points, pxPerMm), widthMm, closed: part.closed });
+          if (minAreaPx > 0 && cv.contourArea(contour) < minAreaPx) continue;
+          const flat = Array.from(contour.data32S as Int32Array);
+          const n = flat.length / 2;
+          if (n < 3) continue;
+          const kept = Array.from({ length: n }, (_, i) => keep(flat[2 * i], flat[2 * i + 1]));
+          if (kept.every(Boolean)) {
+            const ring = simplifyRun(cv, flat, true, tolPx);
+            if (ring.length >= 6) out.push({ kind: 'stroke', points: toRing(ring, pxPerMm), widthMm, closed: true });
+            continue;
           }
+          // Open runs of kept points; start after a dropped point so no run wraps around.
+          const first = kept.indexOf(false);
+          let run: number[] = [];
+          const flush = () => {
+            if (run.length >= 4) {
+              const pts = simplifyRun(cv, run, false, tolPx);
+              out.push({ kind: 'stroke', points: toRing(pts, pxPerMm), widthMm, closed: false });
+            }
+            run = [];
+          };
+          for (let k = 1; k <= n; k++) {
+            const i = (first + k) % n;
+            if (kept[i]) run.push(flat[2 * i], flat[2 * i + 1]);
+            else flush();
+          }
+          flush();
         } finally {
-          c.delete();
+          contour.delete();
         }
       }
     } finally {
