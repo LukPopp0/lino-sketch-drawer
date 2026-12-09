@@ -119,7 +119,10 @@ affects (cached intermediate results), debounced.
 3. **Simplify (detail level).** Edge-preserving smoothing. Detail slider
    0-100 maps to bilateral filter strength (low detail = large diameter,
    high sigma) plus extra bilateral passes and a median blur for very low
-   detail (OpenCV.js 5.0 has no mean-shift filter).
+   detail (OpenCV.js 5.0 has no mean-shift filter). Then a median at the
+   carving scale (1.5 x the minimum line at detail 0 down to 0.25 x at
+   detail 100) removes texture too fine to carve, so it does not flip
+   between shades; a minimum line change therefore re-runs this step.
 4. **Quantize** (see "Modes").
    - B/W: grayscale, split into N shade bands (2-8) at the thresholds.
    - Color: palette (automatic k-means with N+1 clusters, one of which is

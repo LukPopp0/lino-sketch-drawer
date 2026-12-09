@@ -22,7 +22,8 @@ describe('dirtyFrom', () => {
     expect(dirtyFrom(null, DEFAULT_SETTINGS)).toBe('prepare');
     expect(dirtyFrom(DEFAULT_SETTINGS, withS((s) => (s.detail = 10)))).toBe('prepare');
     expect(dirtyFrom(DEFAULT_SETTINGS, withS((s) => (s.bw.shades = 3)))).toBe('quantize');
-    expect(dirtyFrom(DEFAULT_SETTINGS, withS((s) => (s.minLineMm = 1)))).toBe('cleanup');
+    expect(dirtyFrom(DEFAULT_SETTINGS, withS((s) => (s.minLineMm = 1)))).toBe('prepare');
+    expect(dirtyFrom(DEFAULT_SETTINGS, withS((s) => (s.minAreaMm2 = 5)))).toBe('cleanup');
     expect(dirtyFrom(DEFAULT_SETTINGS, withS((s) => (s.bw.hatchAngleDeg = 10)))).toBe('render');
     expect(dirtyFrom(DEFAULT_SETTINGS, withS(() => {}))).toBeNull();
   });
@@ -77,7 +78,7 @@ describe('Pipeline', () => {
     p.run(
       withS((s) => {
         s.bw.hatchAngleDeg = 10;
-        s.minLineMm = 1;
+        s.minAreaMm2 = 5;
       }),
     );
     expect(stages).toEqual(['cleanup', 'render']);

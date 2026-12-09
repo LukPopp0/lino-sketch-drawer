@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { CV } from '../../src/pipeline/cv';
 import { prepare } from '../../src/pipeline/prepare';
 import { getCv } from '../helpers/cv';
-import { shapesImage, solidImage } from '../helpers/images';
+import { makeImage, shapesImage, solidImage } from '../helpers/images';
 
 const base = { detail: 50, brightness: 0, contrast: 0, gamma: 1, clahe: false };
 let cv: CV;
@@ -57,6 +57,41 @@ describe('prepare', () => {
       expect(r.rgb.cols).toBe(100);
       expect(r.rgb.rows).toBe(80);
       expect(r.rgb.type()).toBe(cv.CV_8UC3);
+    } finally {
+      r.rgb.delete();
+    }
+  });
+
+  /** 300 x 200 px mid gray with sparse 3 x 3 px specks (one every 10 px) left, a big dark square right. */
+  const specksAndSquare = () =>
+    makeImage(300, 200, (x, y) => {
+      if (x >= 180 && x < 280 && y >= 50 && y < 150) return [30, 30, 30, 255];
+      const speck = x < 150 && x % 10 < 3 && y % 10 < 3;
+      return speck ? [230, 230, 230, 255] : [120, 120, 120, 255];
+    });
+
+  const at = (r: { rgb: { data: Uint8Array; cols: number } }, x: number, y: number) =>
+    r.rgb.data[(y * r.rgb.cols + x) * 3];
+
+  it('removes texture finer than the minimum line, keeps large shapes sharp', () => {
+    // 10 px/mm: specks of 0.3 mm are below the 0.8 mm minimum line and cannot be carved.
+    const r = prepare(cv, specksAndSquare(), { ...base, printWidthMm: 30, minLineMm: 0.8 });
+    try {
+      let maxDev = 0;
+      for (let y = 10; y < 190; y++) for (let x = 10; x < 140; x++) maxDev = Math.max(maxDev, Math.abs(at(r, x, y) - 120));
+      expect(maxDev).toBeLessThan(25);
+      // The square keeps its edge: 2 px inside stays dark, 2 px outside stays mid gray.
+      expect(at(r, 182, 100)).toBeLessThan(45);
+      expect(at(r, 177, 100)).toBeGreaterThan(100);
+    } finally {
+      r.rgb.delete();
+    }
+  });
+
+  it('keeps fine texture at full detail', () => {
+    const r = prepare(cv, specksAndSquare(), { ...base, printWidthMm: 30, minLineMm: 0.8, detail: 100 });
+    try {
+      expect(at(r, 21, 21)).toBeGreaterThan(160);
     } finally {
       r.rgb.delete();
     }

@@ -8,6 +8,19 @@ export interface PrepareParams {
   contrast: number;
   gamma: number;
   clahe: boolean;
+  /** Smallest carvable line (mm); sets the size of texture the detail smoothing removes. */
+  minLineMm?: number;
+}
+
+const DEFAULT_MIN_LINE_MM = 0.8;
+
+/**
+ * Median kernel (odd px, 1 = none) that removes texture finer than the carvable scale:
+ * 1.5 x the minimum line at detail 0, 0.25 x at detail 100 (about 0.9 x at the default 50).
+ */
+export function textureKernelPx(minLinePx: number, detail: number): number {
+  const k = Math.round(minLinePx * (1.5 - (1.25 * detail) / 100));
+  return k < 3 ? 1 : k % 2 === 0 ? k + 1 : k;
 }
 
 export interface Prepared {
@@ -106,6 +119,11 @@ export function prepare(cv: CV, img: ImageData, p: PrepareParams): Prepared {
       m = step(cv, m, (s, d) => cv.bilateralFilter(s, d, diameter, sigma, sigma));
     }
     if (detail < 25) m = step(cv, m, (s, d) => cv.medianBlur(s, d, 5));
+    // The bilateral filter keeps strong small contrasts (specks, grass, roofs of a town), which
+    // then flip between shades and print as noise. A median at the carving scale removes
+    // features smaller than about the minimum line and keeps the edges of larger shapes.
+    const k = textureKernelPx((p.minLineMm ?? DEFAULT_MIN_LINE_MM) * pxPerMm, detail);
+    if (k > 1) m = step(cv, m, (s, d) => cv.medianBlur(s, d, k));
 
     const rgb = m;
     m = null;

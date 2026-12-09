@@ -60,7 +60,8 @@ export function dirtyFrom(prev: Settings | null, next: Settings): Stage | null {
     p.brightness !== n.brightness ||
     p.contrast !== n.contrast ||
     p.gamma !== n.gamma ||
-    p.clahe !== n.clahe
+    p.clahe !== n.clahe ||
+    p.minLineMm !== n.minLineMm
   ) {
     return 'prepare';
   }
@@ -74,7 +75,7 @@ export function dirtyFrom(prev: Settings | null, next: Settings): Stage | null {
   ) {
     return 'quantize';
   }
-  if (p.minLineMm !== n.minLineMm || p.minAreaMm2 !== n.minAreaMm2) return 'cleanup';
+  if (p.minAreaMm2 !== n.minAreaMm2) return 'cleanup';
   return same(p, n) ? null : 'render';
 }
 
