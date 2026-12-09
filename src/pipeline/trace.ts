@@ -70,7 +70,52 @@ export function traceFills(cv: CV, mask: Mask, pxPerMm: number, tolPx: number): 
   }
 }
 
-/** Closed outline strokes around every label region except skipLabel. */
+/** True when segment a-b runs along one side of a width x height px image. */
+function onBorder(ax: number, ay: number, bx: number, by: number, width: number, height: number): boolean {
+  const lo = 0.5;
+  const hiX = width - 1.5;
+  const hiY = height - 1.5;
+  return (
+    (ax <= lo && bx <= lo) || (ax >= hiX && bx >= hiX) || (ay <= lo && by <= lo) || (ay >= hiY && by >= hiY)
+  );
+}
+
+/**
+ * Splits a closed contour (flat px coordinates) into the parts that do not run along the image
+ * border. Returns the closed ring itself when no segment lies on the border, otherwise open
+ * polylines. The image edge is not a carved line, so it gets no outline.
+ */
+function withoutBorder(flat: number[], width: number, height: number): { points: number[]; closed: boolean }[] {
+  const n = flat.length / 2;
+  const on = (i: number): boolean => {
+    const j = (i + 1) % n;
+    return onBorder(flat[2 * i], flat[2 * i + 1], flat[2 * j], flat[2 * j + 1], width, height);
+  };
+  let first = -1;
+  for (let i = 0; i < n && first < 0; i++) if (on(i)) first = i;
+  if (first < 0) return [{ points: flat, closed: true }];
+  const parts: { points: number[]; closed: boolean }[] = [];
+  let cur: number[] = [];
+  // Start right after a border segment so no kept run wraps around the start.
+  for (let k = 1; k <= n; k++) {
+    const i = (first + k) % n;
+    if (on(i)) {
+      if (cur.length >= 4) parts.push({ points: cur, closed: false });
+      cur = [];
+      continue;
+    }
+    const j = (i + 1) % n;
+    if (cur.length === 0) cur.push(flat[2 * i], flat[2 * i + 1]);
+    cur.push(flat[2 * j], flat[2 * j + 1]);
+  }
+  if (cur.length >= 4) parts.push({ points: cur, closed: false });
+  return parts;
+}
+
+/**
+ * Outline strokes around every label region except skipLabel. Parts of a region's contour that
+ * run along the image border are left out, so such contours become open polylines.
+ */
 export function traceOutlines(
   cv: CV,
   labels: LabelMap,
@@ -96,8 +141,11 @@ export function traceOutlines(
       for (let i = 0; i < contours.size(); i++) {
         const c = contours.get(i);
         try {
-          const points = toRing(simplified(cv, c, tolPx), pxPerMm);
-          if (points.length >= 3) out.push({ kind: 'stroke', points, widthMm, closed: true });
+          const flat = simplified(cv, c, tolPx);
+          if (flat.length < 6) continue;
+          for (const part of withoutBorder(flat, labels.width, labels.height)) {
+            out.push({ kind: 'stroke', points: toRing(part.points, pxPerMm), widthMm, closed: part.closed });
+          }
         } finally {
           c.delete();
         }

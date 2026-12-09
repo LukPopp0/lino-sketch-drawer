@@ -1,5 +1,11 @@
 import type { CV } from './cv';
-import { clampSettings, DEFAULT_SETTINGS, type Settings, type ShadeSetting } from '../model/settings';
+import {
+  clampSettings,
+  DEFAULT_SETTINGS,
+  withoutUnlockedHex,
+  type Settings,
+  type ShadeSetting,
+} from '../model/settings';
 import { maskArea, maskFromLabels, type LabelMap } from '../model/mask';
 import type { Layer, SketchDoc } from '../model/vector';
 import { crossHatch, hatchMask } from '../hatch/hatch';
@@ -10,7 +16,7 @@ import {
   shadeTargetDarkness,
 } from '../hatch/tone';
 import { prepare, type Prepared } from './prepare';
-import { quantizeGray } from './quantize-gray';
+import { quantizeGray, type ThresholdMethod } from './quantize-gray';
 import { quantizeColor } from './quantize-color';
 import { cleanupLabels } from './cleanup';
 import { colorLayerMasks, segmentsToStrokes, traceFills, traceOutlines } from './trace';
@@ -23,6 +29,8 @@ const STAGES: Stage[] = ['prepare', 'quantize', 'cleanup', 'render'];
 export interface PipelineResult {
   doc: SketchDoc;
   thresholds: number[] | null;
+  /** How automatic thresholds were chosen; null for hand-set thresholds and color mode. */
+  thresholdMethod: ThresholdMethod | null;
   palette: string[] | null;
   empty: boolean[] | null;
   resolvedShades: ShadeSetting[] | null;
@@ -31,11 +39,14 @@ export interface PipelineResult {
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-/** Replaces the inactive mode's fields by defaults so their changes are ignored. */
+/**
+ * Replaces the inactive mode's fields by defaults and blanks unlocked swatch hex values,
+ * so changes to either are ignored.
+ */
 function activeOnly(s: Settings): Settings {
   return s.mode === 'bw'
     ? { ...s, color: DEFAULT_SETTINGS.color }
-    : { ...s, bw: DEFAULT_SETTINGS.bw };
+    : { ...withoutUnlockedHex(s), bw: DEFAULT_SETTINGS.bw };
 }
 
 /** Earliest stage affected by the change from prev to next; null when nothing changed. */
@@ -70,16 +81,29 @@ export function dirtyFrom(prev: Settings | null, next: Settings): Stage | null {
 interface QuantOut {
   labels: LabelMap;
   thresholds: number[] | null;
+  thresholdMethod: ThresholdMethod | null;
   palette: string[] | null;
 }
 
-function resolveShades(s: Settings): ShadeSetting[] {
+/**
+ * The hatching actually drawn per shade. Auto shades follow the shade's target darkness;
+ * manual shades keep their values, but a line or gap below minLineMm is raised to it
+ * (and reported), so every shade stays carvable.
+ */
+function resolveShades(s: Settings): { resolved: ShadeSetting[]; raised: number[] } {
   const { shades, shadeSettings } = s.bw;
-  return shadeSettings.slice(0, shades).map((sh, i) => {
-    if (i === 0 || i === shades - 1 || !sh.auto) return sh;
-    const h = hatchForDarkness(shadeTargetDarkness(i, shades), s.minLineMm, s.minLineMm);
-    return { ...h, auto: true };
+  const min = s.minLineMm;
+  const raised: number[] = [];
+  const resolved = shadeSettings.slice(0, shades).map((sh, i) => {
+    if (i === 0 || i === shades - 1) return sh;
+    if (sh.auto) return { ...hatchForDarkness(shadeTargetDarkness(i, shades), min, min), auto: true };
+    const widthMm = Math.max(sh.widthMm, min);
+    const spacingMm = Math.max(sh.spacingMm, widthMm + min);
+    if (widthMm === sh.widthMm && spacingMm === sh.spacingMm) return sh;
+    raised.push(i);
+    return { ...sh, widthMm, spacingMm };
   });
+  return { resolved, raised };
 }
 
 function shadeWarnings(resolved: ShadeSetting[]): string[] {
@@ -160,10 +184,10 @@ export class Pipeline {
     const { rgb } = this.prepared as Prepared;
     if (s.mode === 'bw') {
       const r = quantizeGray(this.cv, rgb, s.bw.shades, s.bw.thresholds);
-      this.quant = { labels: r.labels, thresholds: r.thresholds, palette: null };
+      this.quant = { labels: r.labels, thresholds: r.thresholds, thresholdMethod: r.method, palette: null };
     } else {
       const r = quantizeColor(this.cv, rgb, s.color);
-      this.quant = { labels: r.labels, thresholds: null, palette: r.palette };
+      this.quant = { labels: r.labels, thresholds: null, thresholdMethod: null, palette: r.palette };
     }
   }
 
@@ -202,6 +226,7 @@ export class Pipeline {
       return {
         doc: composeDoc({ ...base, layers, registration: true }),
         thresholds: null,
+        thresholdMethod: null,
         palette,
         empty,
         resolvedShades: null,
@@ -210,7 +235,7 @@ export class Pipeline {
     }
 
     const shades = s.bw.shades;
-    const resolved = resolveShades(s);
+    const { resolved, raised } = resolveShades(s);
     const items: Layer['items'] = traceFills(
       this.cv,
       maskFromLabels(labels, (l) => l === 0),
@@ -238,10 +263,14 @@ export class Pipeline {
     return {
       doc: composeDoc({ ...base, layers: [layer], registration: false }),
       thresholds: quant.thresholds,
+      thresholdMethod: quant.thresholdMethod,
       palette: null,
       empty: null,
       resolvedShades: resolved,
-      warnings: shadeWarnings(resolved),
+      warnings: [
+        ...raised.map((i) => `Shade ${i + 1}: raised to the ${s.minLineMm} mm minimum line/gap`),
+        ...shadeWarnings(resolved),
+      ],
     };
   }
 }

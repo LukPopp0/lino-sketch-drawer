@@ -82,11 +82,12 @@ describe('traceOutlines', () => {
   it('skips the given label and traces the rest in mm', async () => {
     const cv = await getCv();
     const lines = traceOutlines(cv, twoRegionLabels(), 0, 10, 0.4, 0.5);
+    // Label 1 touches the top, right and bottom edges: only its left side is a real edge.
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ kind: 'stroke', closed: true, widthMm: 0.4 });
+    expect(lines[0]).toMatchObject({ kind: 'stroke', closed: false, widthMm: 0.4 });
     const b = bbox(lines[0].points);
     expect(b.x0).toBeCloseTo(1, 5);
-    expect(b.x1).toBeCloseTo(1.9, 5);
+    expect(b.x1).toBeCloseTo(1, 5);
     expect(b.y0).toBeCloseTo(0, 5);
     expect(b.y1).toBeCloseTo(0.9, 5);
   });
@@ -94,6 +95,42 @@ describe('traceOutlines', () => {
   it('traces every label when the skipped label does not exist', async () => {
     const cv = await getCv();
     expect(traceOutlines(cv, twoRegionLabels(), -1, 10, 0.4, 0.5)).toHaveLength(2);
+  });
+
+  it('keeps a region away from the border closed', async () => {
+    const cv = await getCv();
+    const w = 20;
+    const h = 10;
+    const data = new Uint8Array(w * h);
+    for (let y = 3; y < 7; y++) for (let x = 5; x < 15; x++) data[y * w + x] = 1;
+    const lines = traceOutlines(cv, { width: w, height: h, data, count: 2 }, 0, 10, 0.4, 0.5);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].closed).toBe(true);
+  });
+
+  it('draws no frame line where a region touches the image border', async () => {
+    const cv = await getCv();
+    // Label 1 fills x 0..5, y 2..7 of a 20x10 image: it touches the left edge only.
+    const w = 20;
+    const h = 10;
+    const data = new Uint8Array(w * h);
+    for (let y = 2; y < 8; y++) for (let x = 0; x < 6; x++) data[y * w + x] = 1;
+    const lines = traceOutlines(cv, { width: w, height: h, data, count: 2 }, 0, 10, 0.4, 0.5);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(line.closed).toBe(false);
+      for (let i = 0; i + 1 < line.points.length; i++) {
+        const [a, b] = [line.points[i], line.points[i + 1]];
+        expect(a[0] < 0.05 && b[0] < 0.05).toBe(false); // no pair along x = 0
+      }
+    }
+    // The inner border (top, right, bottom) is still outlined.
+    const pts = lines.flatMap((l) => l.points);
+    const b = bbox(pts);
+    expect(b.x1).toBeCloseTo(0.5, 5);
+    expect(b.y0).toBeCloseTo(0.2, 5);
+    expect(b.y1).toBeCloseTo(0.7, 5);
+    expect(pts.filter(([x]) => x > 0.45)).toHaveLength(2);
   });
 });
 

@@ -65,23 +65,24 @@ function kmeansCenters(cv: CV, lab: Mat, wantK: number): Lab[] {
 }
 
 /**
- * Automatic ink centers: drop the center nearest paper, sort the rest by L ascending and pad
- * to `count` by repeating the lightest one (only needed when there were fewer samples than K).
+ * Automatic ink centers: drop the center nearest paper, sort the rest light to dark (L
+ * descending, so the default print order is lightest first) and pad to `count` by repeating
+ * the lightest one (only needed when there were fewer samples than K).
  */
 function autoCenters(centers: Lab[], paperLab: Lab, count: number): Lab[] {
   let drop = 0;
   for (let i = 1; i < centers.length; i++) {
     if (deltaE(centers[i], paperLab) < deltaE(centers[drop], paperLab)) drop = i;
   }
-  const rest = centers.filter((_, i) => i !== drop).sort((a, b) => a[0] - b[0]);
-  const fill = rest.length > 0 ? rest[rest.length - 1] : centers[drop];
+  const rest = centers.filter((_, i) => i !== drop).sort((a, b) => b[0] - a[0]);
+  const fill = rest.length > 0 ? rest[0] : centers[drop];
   while (rest.length < count) rest.push(fill);
   return rest;
 }
 
 /**
  * Locked swatches keep their hex and each consumes the nearest remaining automatic center
- * (greedy, in index order); unlocked slots then take the remaining centers, dark to light.
+ * (greedy, in index order); unlocked slots then take the remaining centers, light to dark.
  */
 function buildPalette(auto: Lab[], swatches: Swatch[]): string[] {
   const remaining = [...auto];
