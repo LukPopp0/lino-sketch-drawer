@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Settings } from '../model/settings';
   import type { SettingsUpdate } from './settings-store';
+  import { commitNumber } from './inputs';
 
   let { settings, update, onreset }: { settings: Settings; update: SettingsUpdate; onreset: () => void } = $props();
 
@@ -8,8 +9,11 @@
   type BoolKey = 'clahe' | 'outlines' | 'mirror';
 
   function setNum(key: NumKey, e: Event): void {
-    const v = (e.currentTarget as HTMLInputElement).valueAsNumber;
-    if (Number.isFinite(v)) update((s) => ({ ...s, [key]: v }));
+    void commitNumber(
+      e,
+      (v) => update((s) => ({ ...s, [key]: v })),
+      () => settings[key],
+    );
   }
 
   function setBool(key: BoolKey, e: Event): void {

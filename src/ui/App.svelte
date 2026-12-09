@@ -27,6 +27,11 @@
 
   let status = $state('Loading image engine...');
   let busy = $state(false);
+  /** A render was requested and its result has not arrived yet (includes the debounce). */
+  let pending = $state(false);
+  const working = $derived(busy || pending);
+  /** Mirror flag of the settings that produced the shown result. */
+  let resultMirror = $state(false);
   let engine = $state.raw<Engine | null>(null);
   let photo = $state.raw<Photo | null>(null);
   let result = $state.raw<PipelineResult | null>(null);
@@ -51,9 +56,13 @@
     const e = createEngine(worker);
     e.onReady(() => (status = 'Engine ready'));
     e.onError((m) => (status = `Engine failed: ${m}`));
-    e.onBusy((b) => (busy = b));
-    e.onResult((r) => {
+    e.onBusy((b) => {
+      busy = b;
+      if (!b) pending = false;
+    });
+    e.onResult((r, s) => {
       result = r;
+      resultMirror = s.mirror;
       status = 'Engine ready';
       if (r.palette) syncPalette(r.palette);
     });
@@ -71,14 +80,20 @@
     const key = renderKey(s);
     if (key === sentKey) return;
     sentKey = key;
+    pending = true;
     engine.render(s);
+  });
+
+  // The eyedropper target disappears with fewer colors or in B/W mode.
+  $effect(() => {
+    if (picking !== null && ($settings.mode !== 'color' || picking >= $settings.color.count)) picking = null;
   });
 
   function onPhoto(p: Photo): void {
     if (!engine) return;
     // The engine takes ownership of the buffer; keep the original for the preview and eyedropper.
+    // It re-renders the last settings itself, so sentKey stays (only the first photo renders here).
     engine.setImage(new ImageData(new Uint8ClampedArray(p.image.data), p.image.width, p.image.height));
-    sentKey = '';
     result = null;
     picking = null;
     photo = p;
@@ -142,16 +157,16 @@
       />
     {/if}
     <SharedPanel settings={$settings} {update} onreset={() => settings.reset()} />
-    <Downloads {result} primary={photo !== null} />
+    <Downloads {result} busy={working} primary={photo !== null} />
   </aside>
 
   <Preview
     {result}
     {photo}
     printWidthMm={$settings.printWidthMm}
-    mirror={$settings.mirror}
+    mirror={resultMirror}
     {status}
-    {busy}
+    busy={working}
     picking={pickingLabel}
     onpick={onPick}
   />

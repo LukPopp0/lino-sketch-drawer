@@ -46,6 +46,32 @@ async function testPng(page: Page): Promise<Buffer> {
   return Buffer.from(b64, 'base64');
 }
 
+/**
+ * Share of canvas pixels inside the test circle (a box well within it, located through the
+ * preview's sheet rectangle, which excludes the registration mark margin) that are dark
+ * (near black) or inked (anything but white paper).
+ */
+async function circleInk(page: Page, kind: 'dark' | 'inked'): Promise<number> {
+  return page.evaluate((kind) => {
+    const c = document.querySelector('canvas') as HTMLCanvasElement;
+    const [x, y, w, h] = (c.dataset.sheet ?? '').split(' ').map(Number);
+    if (!(w > 0 && h > 0)) return 0;
+    const k = c.width / c.clientWidth;
+    // Circle: center (150, 130), radius 70 in the 400x300 image; sample +-40 px around the center.
+    const x0 = Math.round((x + (w * 110) / 400) * k);
+    const y0 = Math.round((y + (h * 90) / 300) * k);
+    const x1 = Math.round((x + (w * 190) / 400) * k);
+    const y1 = Math.round((y + (h * 170) / 300) * k);
+    const d = (c.getContext('2d') as CanvasRenderingContext2D).getImageData(x0, y0, x1 - x0, y1 - y0).data;
+    let hit = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const sum = d[i] + d[i + 1] + d[i + 2];
+      if (kind === 'dark' ? sum < 120 : sum < 700) hit++;
+    }
+    return hit / (d.length / 4);
+  }, kind);
+}
+
 async function download(page: Page, name: string): Promise<Buffer> {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name }).click()]);
   return readFile(await dl.path());
@@ -63,22 +89,10 @@ test('turns a photo into B/W and color downloads', async ({ page }) => {
     buffer: await testPng(page),
   });
 
-  // First result: downloads unlock and the canvas shows ink.
+  // First result: downloads unlock and the circle's area of the sketch is inked solid black.
   await expect(page.getByRole('button', { name: 'Download SVG' })).toBeEnabled({ timeout: RESULT_TIMEOUT });
   await expect(page.getByRole('img', { name: /^Sketch, 4 shades/ })).toBeVisible();
-  await expect
-    .poll(
-      () =>
-        page.evaluate(() => {
-          const c = document.querySelector('canvas') as HTMLCanvasElement;
-          const d = (c.getContext('2d') as CanvasRenderingContext2D).getImageData(0, 0, c.width, c.height).data;
-          let dark = 0;
-          for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && d[i] + d[i + 1] + d[i + 2] < 120) dark++;
-          return dark;
-        }),
-      { timeout: 10_000 },
-    )
-    .toBeGreaterThan(0);
+  await expect.poll(() => circleInk(page, 'dark'), { timeout: 10_000 }).toBeGreaterThan(0.9);
 
   // Three shades: the result with two thresholds is in once two threshold sliders show.
   const shades = page.getByLabel('Shades', { exact: true });
@@ -94,6 +108,8 @@ test('turns a photo into B/W and color downloads', async ({ page }) => {
   await colors.fill('2');
   await colors.press('Enter');
   await expect(page.getByRole('img', { name: /^Sketch, 2 colors/ })).toBeVisible({ timeout: RESULT_TIMEOUT });
+  // The ink layers are drawn, not just the registration marks outside the image.
+  await expect.poll(() => circleInk(page, 'inked'), { timeout: 10_000 }).toBeGreaterThan(0.9);
   const pdf = await download(page, 'Download PDF');
   expect(pdf.subarray(0, 4).toString('latin1')).toBe('%PDF');
 });

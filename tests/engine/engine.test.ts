@@ -82,6 +82,21 @@ describe('engine', () => {
     expect(busy).toEqual([true, false]);
   });
 
+  it('passes the settings that produced each result', () => {
+    const { w, engine } = setup();
+    const seen: number[] = [];
+    engine.onResult((_r, s) => seen.push(s.detail));
+    w.emit({ type: 'ready' });
+    engine.setImage(img());
+    engine.render({ ...DEFAULT_SETTINGS, detail: 1 });
+    vi.advanceTimersByTime(100);
+    engine.render({ ...DEFAULT_SETTINGS, detail: 2 });
+    vi.advanceTimersByTime(100);
+    w.emit({ type: 'result', id: w.renders()[0].id, result: fakeResult('first') });
+    w.emit({ type: 'result', id: w.renders()[1].id, result: fakeResult('second') });
+    expect(seen).toEqual([1, 2]);
+  });
+
   it('drops results for ids older than the newest render', () => {
     const { w, engine, results } = setup();
     w.emit({ type: 'ready' });

@@ -3,7 +3,7 @@
   import { exportFileName, toSvg } from '../export/svg';
   import { toPdf } from '../export/pdf';
 
-  let { result, primary }: { result: PipelineResult | null; primary: boolean } = $props();
+  let { result, busy, primary }: { result: PipelineResult | null; busy: boolean; primary: boolean } = $props();
 
   let error = $state('');
 
@@ -34,10 +34,10 @@
 <section class="section" aria-labelledby="dl-heading">
   <h2 id="dl-heading">Download</h2>
   <div class="actions">
-    <button type="button" class="btn" class:primary disabled={!result} onclick={() => download('svg')}>
+    <button type="button" class="btn" class:primary disabled={!result || busy} onclick={() => download('svg')}>
       Download SVG
     </button>
-    <button type="button" class="btn" class:primary disabled={!result} onclick={() => download('pdf')}>
+    <button type="button" class="btn" class:primary disabled={!result || busy} onclick={() => download('pdf')}>
       Download PDF
     </button>
   </div>
@@ -46,6 +46,8 @@
       <span class="error">{error}</span>
     {:else if !result}
       Available once the preview is drawn.
+    {:else if busy}
+      Available once the preview is up to date.
     {:else if result.palette}
       Sized in mm. The PDF has all colors on page 1, then one page per block, with registration marks.
     {:else}

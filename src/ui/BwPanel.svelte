@@ -2,6 +2,7 @@
   import type { HatchStyle, Settings, ShadeSetting } from '../model/settings';
   import type { PipelineResult } from '../pipeline/run';
   import type { SettingsUpdate } from './settings-store';
+  import { commitNumber } from './inputs';
 
   let {
     settings,
@@ -83,10 +84,7 @@
       max="8"
       step="1"
       value={bw.shades}
-      onchange={(e) => {
-        const v = numberFrom(e);
-        if (v !== null) setBw({ shades: v });
-      }}
+      onchange={(e) => commitNumber(e, (v) => setBw({ shades: v }), () => settings.bw.shades)}
     />
     <span class="unit">2 to 8</span>
   </div>
@@ -143,10 +141,12 @@
                 step="0.1"
                 value={+shown.spacingMm.toFixed(2)}
                 disabled={sh.auto}
-                onchange={(e) => {
-                  const v = numberFrom(e);
-                  if (v !== null) setShade(i, { spacingMm: v });
-                }}
+                onchange={(e) =>
+                  commitNumber(
+                    e,
+                    (v) => setShade(i, { spacingMm: v }),
+                    () => +settings.bw.shadeSettings[i].spacingMm.toFixed(2),
+                  )}
               />
             </td>
             <td>
@@ -158,10 +158,12 @@
                 step="0.1"
                 value={+shown.widthMm.toFixed(2)}
                 disabled={sh.auto}
-                onchange={(e) => {
-                  const v = numberFrom(e);
-                  if (v !== null) setShade(i, { widthMm: v });
-                }}
+                onchange={(e) =>
+                  commitNumber(
+                    e,
+                    (v) => setShade(i, { widthMm: v }),
+                    () => +settings.bw.shadeSettings[i].widthMm.toFixed(2),
+                  )}
               />
             </td>
             <td>
@@ -199,10 +201,7 @@
           max="255"
           step="1"
           value={t}
-          oninput={(e) => {
-            const v = numberFrom(e);
-            if (v !== null) setThreshold(i, v);
-          }}
+          oninput={(e) => commitNumber(e, (v) => setThreshold(i, v), () => thresholds?.[i] ?? t)}
         />
         <output for="bw-threshold-{i}">{t}</output>
       </div>

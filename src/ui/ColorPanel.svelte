@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { Settings, Swatch } from '../model/settings';
   import type { PipelineResult } from '../pipeline/run';
   import type { SettingsUpdate } from './settings-store';
+  import { commitNumber } from './inputs';
 
   let {
     settings,
@@ -34,13 +36,23 @@
     }));
   }
 
-  /** Swaps print positions k and k + dir. */
-  function move(k: number, dir: -1 | 1): void {
+  let list: HTMLOListElement;
+
+  /**
+   * Swaps print positions k and k + dir. Focus stays on the moved swatch's button, or goes to
+   * its sibling when the swatch reached the end of the list and the button became disabled.
+   */
+  async function move(k: number, dir: -1 | 1): Promise<void> {
+    const ink = color.order[k];
     update((s) => {
       const order = [...s.color.order];
       [order[k], order[k + dir]] = [order[k + dir], order[k]];
       return { ...s, color: { ...s.color, order } };
     });
+    await tick();
+    const btn = (d: number) => list.querySelector<HTMLButtonElement>(`[data-ink="${ink}"][data-dir="${d}"]`);
+    const same = btn(dir);
+    (same && !same.disabled ? same : btn(-dir))?.focus();
   }
 
   function onHex(i: number, e: Event): void {
@@ -67,10 +79,7 @@
       max="6"
       step="1"
       value={color.count}
-      onchange={(e) => {
-        const v = (e.currentTarget as HTMLInputElement).valueAsNumber;
-        if (Number.isFinite(v)) setColor({ count: v });
-      }}
+      onchange={(e) => commitNumber(e, (v) => setColor({ count: v }), () => settings.color.count)}
     />
     <span class="unit">2 to 6 inks</span>
   </div>
@@ -97,7 +106,7 @@
     <span class="hint">Unlocks every color</span>
   </div>
 
-  <ol class="swatches" aria-label="Inks in print order">
+  <ol class="swatches" aria-label="Inks in print order" bind:this={list}>
     {#each color.order as ink, k (ink)}
       {@const sw = color.swatches[ink]}
       {@const n = k + 1}
@@ -150,6 +159,8 @@
             type="button"
             class="btn icon"
             aria-label="Print color {n} earlier"
+            data-ink={ink}
+            data-dir="-1"
             disabled={k === 0}
             onclick={() => move(k, -1)}
           >
@@ -159,6 +170,8 @@
             type="button"
             class="btn icon"
             aria-label="Print color {n} later"
+            data-ink={ink}
+            data-dir="1"
             disabled={k === color.count - 1}
             onclick={() => move(k, 1)}
           >

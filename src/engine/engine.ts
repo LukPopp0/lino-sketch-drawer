@@ -1,4 +1,4 @@
-import type { Settings } from '../model/settings';
+import { DEFAULT_SETTINGS, type Settings } from '../model/settings';
 import type { PipelineResult } from '../pipeline/run';
 import type { Req, Res } from '../worker/protocol';
 
@@ -13,7 +13,8 @@ export interface Engine {
    * and an image is set, only the latest settings are kept and sent when possible.
    */
   render(s: Settings): void;
-  onResult(cb: (r: PipelineResult) => void): void;
+  /** cb also gets the settings the result was rendered with. */
+  onResult(cb: (r: PipelineResult, s: Settings) => void): void;
   onError(cb: (m: string) => void): void;
   onBusy(cb: (busy: boolean) => void): void;
   /** Fires once the worker has loaded OpenCV. */
@@ -32,7 +33,7 @@ export function createEngine(
   opts: { debounceMs?: number } = {},
 ): Engine {
   const debounceMs = opts.debounceMs ?? 150;
-  const resultCbs: ((r: PipelineResult) => void)[] = [];
+  const resultCbs: ((r: PipelineResult, s: Settings) => void)[] = [];
   const errorCbs: ((m: string) => void)[] = [];
   const busyCbs: ((b: boolean) => void)[] = [];
   const readyCbs: (() => void)[] = [];
@@ -45,6 +46,7 @@ export function createEngine(
   let queued: Settings | null = null;
   let lastSettings: Settings | null = null;
   let inFlight: number | null = null;
+  let inFlightSettings: Settings = DEFAULT_SETTINGS;
   let loadFailed = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
@@ -67,6 +69,7 @@ export function createEngine(
     queued = null;
     newestRenderId = nextId++;
     inFlight = newestRenderId;
+    inFlightSettings = s;
     setBusy(true);
     const msg: Req = { type: 'render', id: newestRenderId, settings: s };
     worker.postMessage(msg);
@@ -86,7 +89,7 @@ export function createEngine(
       // Safety net: results for superseded ids or an earlier image are dropped.
       if (res.id < newestRenderId) return;
       inFlight = null;
-      resultCbs.forEach((cb) => cb(res.result));
+      resultCbs.forEach((cb) => cb(res.result, inFlightSettings));
       if (queued) flush();
       else setBusy(false);
     } else if (res.type === 'error') {
