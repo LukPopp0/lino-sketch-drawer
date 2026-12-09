@@ -401,13 +401,17 @@ describe('Pipeline render options', () => {
     expect(angles.has(90)).toBe(true);
   });
 
-  it('outlines off gives no closed strokes', () => {
+  it('outlines off removes the outline strokes', () => {
     const p = new Pipeline(cv);
     p.setImage(gradientImage(400, 200));
-    const closed = (r: ReturnType<Pipeline['run']>) =>
-      r.doc.layers[0].items.filter((i) => i.kind === 'stroke' && i.closed).length;
-    expect(closed(p.run(DEFAULT_SETTINGS))).toBeGreaterThan(0);
-    expect(closed(p.run(withS((s) => (s.outlines = false))))).toBe(0);
+    // Gradient bands touch the image border, so their outlines are open polylines; the
+    // hatching is the same in both runs, so the difference is the outlines.
+    const strokes = (r: ReturnType<Pipeline['run']>) =>
+      r.doc.layers[0].items.filter((i) => i.kind === 'stroke');
+    const on = strokes(p.run(DEFAULT_SETTINGS));
+    const off = strokes(p.run(withS((s) => (s.outlines = false))));
+    expect(on.length).toBeGreaterThan(off.length);
+    expect(off.every((i) => i.kind === 'stroke' && !i.closed && i.points.length === 2)).toBe(true);
     p.dispose();
   });
 
