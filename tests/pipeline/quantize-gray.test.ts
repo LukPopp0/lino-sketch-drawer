@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { CV } from '../../src/pipeline/cv';
 import { prepare } from '../../src/pipeline/prepare';
-import { normalizeThresholds, quantizeGray } from '../../src/pipeline/quantize-gray';
+import { normalizeThresholds, otsuThresholds, quantizeGray } from '../../src/pipeline/quantize-gray';
 import { getCv } from '../helpers/cv';
 import { gradientImage, makeImage, solidImage } from '../helpers/images';
 
@@ -144,5 +144,65 @@ describe('quantizeGray', () => {
   it('flat photos with 2 shades', () => {
     expect(new Set(run(solidImage(50, 50, [200, 200, 200, 255]), 2, null).labels.data)).toEqual(new Set([1]));
     expect(new Set(run(solidImage(50, 50, [64, 64, 64, 255]), 2, null).labels.data)).toEqual(new Set([0]));
+  });
+});
+
+describe('otsuThresholds', () => {
+  /** Within-band sum of squared deviations for cuts t (band k = [t[k-1], t[k])). */
+  function sse(hist: number[], t: number[]): number {
+    const edges = [0, ...t, 256];
+    let total = 0;
+    for (let k = 0; k + 1 < edges.length; k++) {
+      let n = 0;
+      let s = 0;
+      let s2 = 0;
+      for (let g = edges[k]; g < edges[k + 1]; g++) {
+        n += hist[g];
+        s += g * hist[g];
+        s2 += g * g * hist[g];
+      }
+      if (n > 0) total += s2 - (s * s) / n;
+    }
+    return total;
+  }
+
+  /** Smallest SSE over all cut sets (cuts only matter next to non-empty bins). */
+  function bruteForce(hist: number[], shades: number): number {
+    const cand: number[] = [];
+    for (let g = 1; g < 256; g++) if (hist[g - 1] > 0 || hist[g] > 0) cand.push(g);
+    let best = Infinity;
+    const pick = (start: number, cuts: number[]) => {
+      if (cuts.length === shades - 1) {
+        best = Math.min(best, sse(hist, cuts));
+        return;
+      }
+      for (let i = start; i < cand.length; i++) pick(i + 1, [...cuts, cand[i]]);
+    };
+    pick(0, []);
+    return best;
+  }
+
+  it('finds the minimum within-band variance (brute force on sparse histograms)', () => {
+    let seed = 7;
+    const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let trial = 0; trial < 60; trial++) {
+      const hist: number[] = new Array(256).fill(0);
+      const bins = 4 + Math.floor(rand() * 5);
+      for (let b = 0; b < bins; b++) hist[Math.floor(rand() * 256)] += 1 + Math.floor(rand() * 1000);
+      const distinct = hist.filter((v) => v > 0).length;
+      for (let shades = 2; shades <= Math.min(4, distinct); shades++) {
+        const { thresholds, method } = otsuThresholds(hist, shades);
+        expect(method).toBe('otsu');
+        expect(sse(hist, thresholds)).toBeCloseTo(bruteForce(hist, shades), 3);
+      }
+    }
+  });
+
+  it('puts a cut in the middle of an empty gap between tone groups', () => {
+    const hist: number[] = new Array(256).fill(0);
+    for (let g = 135; g <= 145; g++) hist[g] = 100;
+    for (let g = 225; g <= 235; g++) hist[g] = 100;
+    // Any cut in 146..225 scores the same; the middle leaves room for shifts and hand edits.
+    expect(otsuThresholds(hist, 2).thresholds).toEqual([186]);
   });
 });

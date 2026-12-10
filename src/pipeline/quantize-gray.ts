@@ -77,7 +77,17 @@ export function otsuThresholds(
   for (let k = 0; k + 1 < edges.length; k++) {
     if (n[edges[k + 1]] - n[edges[k]] <= 0) return { thresholds: evenThresholds(shades), method: 'even' };
   }
-  return { thresholds: out, method: 'otsu' };
+  // Every cut inside a run of empty bins scores the same; take the middle of the run, which
+  // stays put when smoothing shifts the tones a little and leaves room for hand edits.
+  const empty = (g: number) => n[g + 1] - n[g] <= 0;
+  const mid = out.map((t) => {
+    let lo = t;
+    while (lo > 1 && empty(lo - 1)) lo--;
+    let hi = t;
+    while (hi < L - 1 && empty(hi)) hi++;
+    return Math.round((lo + hi) / 2);
+  });
+  return { thresholds: mid, method: 'otsu' };
 }
 
 export function quantizeGray(

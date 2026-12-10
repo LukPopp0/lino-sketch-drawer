@@ -416,6 +416,36 @@ describe('Pipeline render options', () => {
     p.dispose();
   });
 
+  it('outlines only the borders hatched shades share with lighter ones', () => {
+    // White | red (one hatched shade with 3 shades) | navy (black), split at 50 and 100 mm.
+    const p = new Pipeline(cv);
+    p.setImage(threeAreasImage(600, 200));
+    const three = (outlines: boolean) =>
+      withS((s) => {
+        s.bw.shades = 3;
+        s.bw.shadeSettings = s.bw.shadeSettings.slice(0, 3);
+        s.outlines = outlines;
+      });
+    const strokes = (r: ReturnType<Pipeline['run']>) =>
+      r.doc.layers[0].items.filter((i) => i.kind === 'stroke').map((i) => JSON.stringify(i));
+    const off = new Set(strokes(p.run(three(false))));
+    const added = strokes(p.run(three(true))).filter((k) => !off.has(k));
+    expect(added.length).toBeGreaterThan(0);
+    for (const k of added) {
+      // Only the red | white border at 50 mm; the red | navy border is the black fill's edge.
+      for (const [x] of JSON.parse(k).points as [number, number][]) expect(Math.abs(x - 50)).toBeLessThan(1);
+    }
+    // Two shades have no hatched shade, so outlines add nothing.
+    const two = (outlines: boolean) =>
+      withS((s) => {
+        s.bw.shades = 2;
+        s.bw.shadeSettings = s.bw.shadeSettings.slice(0, 2);
+        s.outlines = outlines;
+      });
+    expect(strokes(p.run(two(true)))).toEqual(strokes(p.run(two(false))));
+    p.dispose();
+  });
+
   it('two shades give no hatch strokes and no warnings', () => {
     const p = new Pipeline(cv);
     p.setImage(gradientImage(400, 200));
