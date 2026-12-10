@@ -208,8 +208,8 @@ export function traceRegionBorders(
   segPxPerMm: number,
   widthMm: number,
 ): StrokeLine[] {
-  const contours = (mask: Uint8Array): number[][] => {
-    const mat = new cv.Mat(sg.height, sg.width, cv.CV_8UC1);
+  const contours = (mask: Uint8Array, mw: number, mh: number): number[][] => {
+    const mat = new cv.Mat(mh, mw, cv.CV_8UC1);
     const found = new cv.MatVector();
     const hierarchy = new cv.Mat();
     try {
@@ -229,7 +229,8 @@ export function traceRegionBorders(
     }
   };
   const minArea = LARGE_REGION_MM2 * segPxPerMm * segPxPerMm;
-  const tolPx = 0.25 * widthMm * segPxPerMm;
+  // At least 0.7 px, so the 0.25 mm staircase of the region map does not stay in the strokes.
+  const tolPx = Math.max(0.7, 0.25 * widthMm * segPxPerMm);
   const out: StrokeLine[] = [];
   for (const run of sameShadeBorders(sg, bands, minArea, CLEAR_EDGE, contours)) {
     const flat = simplifyRun(cv, run.points, run.closed, tolPx);

@@ -5,10 +5,12 @@ import { quantizeRegions } from '../../src/pipeline/quantize-gray';
 import {
   connectedRelabel,
   mergeRegions,
+  regionShades,
   sameShadeBorders,
   segmentRegions,
   separateShades,
   slic,
+  SOFT_BORDER,
   type Segmentation,
 } from '../../src/pipeline/regions';
 import { getCv } from '../helpers/cv';
@@ -57,6 +59,18 @@ describe('mergeRegions', () => {
     expect(region[0]).not.toBe(region[w - 1]);
   });
 
+  it('keeps dark and light apart when a short ramp joins them', () => {
+    // L 20 flat | linear ramp | L 80 flat, at 4 px/mm (review of #43): a 60 L step spread over
+    // a few mm is a shading edge, not a gradient sky; wider ramps are held apart by the mean bound.
+    for (const [flat, ramp] of [8, 12, 16, 20, 32, 48].flatMap((r) => [[24, r], [50, r]])) {
+      const w = 2 * flat + ramp;
+      const h = 40;
+      const lab = labOf(w, h, (x) => [x < flat ? 20 : x >= flat + ramp ? 80 : 20 + (60 * (x - flat + 0.5)) / ramp, 0, 0]);
+      const { region } = mergeRegions(lab, slic(lab, w, h, 8, 10), w, h, SOFT_BORDER, 64);
+      expect(region[0], `flat ${flat} px, ramp ${ramp} px`).not.toBe(region[w - 1]);
+    }
+  });
+
   it('absorbs regions below the minimum size', () => {
     const w = 60;
     const h = 60;
@@ -91,6 +105,19 @@ describe('separateShades', () => {
     expect(Array.from(separateShades(sg, Float64Array.from([20, 50]), Int32Array.from([0, 0]), 100, 6, 10))).toEqual([0, 0]);
   });
 
+  it('does not move a region into the shade of another clearly different neighbour', () => {
+    // Stripes C | A | B (review of #43): C gray 60 shade 0, A gray 100 and B gray 120 shade 1,
+    // all edges clear. Moving A down to shade 0 would erase the A | C edge (difference 40).
+    const w = 60;
+    const h = 20;
+    const region = new Int32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) region[y * w + x] = x < 20 ? 0 : x < 40 ? 1 : 2;
+    const lab = labOf(w, h, (x) => [x < 20 ? 25 : x < 40 ? 42 : 50, 0, 0]);
+    const stripes: Segmentation = { width: w, height: h, region, count: 3, lab, pxPerMm: 1 };
+    const out = separateShades(stripes, Float64Array.from([60, 100, 120]), Int32Array.from([0, 1, 1]), 10, 6, 10);
+    expect(Array.from(out)).toEqual([0, 1, 1]);
+  });
+
   it('leaves close tones, soft edges and small regions alone', () => {
     const band = Int32Array.from([2, 2]);
     expect(Array.from(separateShades(sg, Float64Array.from([100, 105]), band, 100, 6, 10))).toEqual([2, 2]);
@@ -101,9 +128,9 @@ describe('separateShades', () => {
 });
 
 describe('sameShadeBorders', () => {
-  const contours = (cvRef: () => CV, sg: Segmentation) => (mask: Uint8Array) => {
+  const contours = (cvRef: () => CV) => (mask: Uint8Array, mw: number, mh: number) => {
     const c = cvRef();
-    const mat = new c.Mat(sg.height, sg.width, c.CV_8UC1);
+    const mat = new c.Mat(mh, mw, c.CV_8UC1);
     mat.data.set(mask);
     const found = new c.MatVector();
     const hier = new c.Mat();
@@ -122,7 +149,7 @@ describe('sameShadeBorders', () => {
 
   it('draws the clear border of two large same-shade regions once, without the frame', () => {
     const sg = halves([50, 0, 0], [50, 40, 0]);
-    const runs = sameShadeBorders(sg, Int32Array.from([1, 1]), 100, 6, contours(() => cv, sg));
+    const runs = sameShadeBorders(sg, Int32Array.from([1, 1]), 100, 6, contours(() => cv));
     expect(runs).toHaveLength(1);
     expect(runs[0].closed).toBe(false);
     for (let i = 0; i < runs[0].points.length; i += 2) expect(runs[0].points[i]).toBe(19);
@@ -130,11 +157,43 @@ describe('sameShadeBorders', () => {
 
   it('draws nothing between different shades or across a soft border', () => {
     const sg = halves([50, 0, 0], [50, 40, 0]);
-    expect(sameShadeBorders(sg, Int32Array.from([1, 2]), 100, 6, contours(() => cv, sg))).toHaveLength(0);
+    expect(sameShadeBorders(sg, Int32Array.from([1, 2]), 100, 6, contours(() => cv))).toHaveLength(0);
     // Solid black: a black line on a black fill would not show.
-    expect(sameShadeBorders(sg, Int32Array.from([0, 0]), 100, 6, contours(() => cv, sg))).toHaveLength(0);
+    expect(sameShadeBorders(sg, Int32Array.from([0, 0]), 100, 6, contours(() => cv))).toHaveLength(0);
     const soft = halves([50, 0, 0], [52, 0, 0]);
-    expect(sameShadeBorders(soft, Int32Array.from([1, 1]), 100, 6, contours(() => cv, soft))).toHaveLength(0);
+    expect(sameShadeBorders(soft, Int32Array.from([1, 1]), 100, 6, contours(() => cv))).toHaveLength(0);
+  });
+
+  it('traces a region away from the map origin in map coordinates', () => {
+    // 40 x 20 map, region 1 is a 10 x 6 block at x 25..34, y 7..12 inside region 0.
+    const w = 40;
+    const h = 20;
+    const region = new Int32Array(w * h);
+    for (let y = 7; y < 13; y++) for (let x = 25; x < 35; x++) region[y * w + x] = 1;
+    const lab = labOf(w, h, (x, y) => (region[y * w + x] ? [50, 40, 0] : [50, 0, 0]));
+    const sg: Segmentation = { width: w, height: h, region, count: 2, lab, pxPerMm: 1 };
+    const runs = sameShadeBorders(sg, Int32Array.from([1, 1]), 50, 6, contours(() => cv));
+    expect(runs).toHaveLength(1);
+    expect(runs[0].closed).toBe(true);
+    const xs = runs[0].points.filter((_, i) => i % 2 === 0);
+    const ys = runs[0].points.filter((_, i) => i % 2 === 1);
+    expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]).toEqual([24, 35, 6, 13]);
+  });
+});
+
+describe('regionShades', () => {
+  it('takes the shade most pixels of a region have after cleanup', () => {
+    // Region map 4 x 1 (two regions of 2 px), label map 8 x 2 at twice the size.
+    const sg: Segmentation = {
+      width: 4,
+      height: 1,
+      region: Int32Array.from([0, 0, 1, 1]),
+      count: 2,
+      lab: new Float32Array(12),
+      pxPerMm: 1,
+    };
+    const data = Uint8Array.from([2, 2, 2, 1, 0, 0, 0, 0, 2, 2, 2, 2, 0, 0, 0, 1]);
+    expect(Array.from(regionShades(sg, { width: 8, height: 2, data, count: 3 }))).toEqual([2, 0]);
   });
 });
 

@@ -17,7 +17,7 @@ import {
 } from '../hatch/tone';
 import { prepare, type Prepared } from './prepare';
 import { quantizeGray, quantizeRegions, type ThresholdMethod } from './quantize-gray';
-import { segmentRegions, type Segmentation } from './regions';
+import { regionShades, segmentRegions, type Segmentation } from './regions';
 import { quantizeColor } from './quantize-color';
 import { cleanupLabels } from './cleanup';
 import { colorLayerMasks, segmentsToStrokes, traceFills, traceOutlines, traceRegionBorders } from './trace';
@@ -89,8 +89,8 @@ interface QuantOut {
   thresholds: number[] | null;
   thresholdMethod: ThresholdMethod | null;
   palette: string[] | null;
-  /** B/W colour regions and the shade of each, for the region outlines; null when off. */
-  regions: { sg: Segmentation; bands: Int32Array } | null;
+  /** B/W colour regions, for the region outlines; null when off. */
+  regions: { sg: Segmentation } | null;
 }
 
 /**
@@ -203,7 +203,7 @@ export class Pipeline {
         thresholds: r.thresholds,
         thresholdMethod: r.method,
         palette: null,
-        regions: { sg, bands: r.bands },
+        regions: { sg },
       };
     } else if (s.mode === 'bw') {
       const r = quantizeGray(this.cv, rgb, s.bw.shades, s.bw.thresholds);
@@ -287,7 +287,8 @@ export class Pipeline {
       items.push(...traceOutlines(this.cv, labels, hatched, pxPerMm, s.minLineMm, tolPx, minAreaPx));
       // Clear edges between large colour regions that share a shade.
       if (quant.regions) {
-        const { sg, bands } = quant.regions;
+        const { sg } = quant.regions;
+        const bands = regionShades(sg, labels); // after cleanup, like the fills and hatching
         items.push(...traceRegionBorders(this.cv, sg, bands, sg.width / widthMm, s.minLineMm));
       }
     }

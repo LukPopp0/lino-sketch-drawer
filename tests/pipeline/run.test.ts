@@ -390,7 +390,7 @@ describe('Pipeline render options', () => {
     const p = new Pipeline(cv);
     p.setImage(gradientImage(400, 200));
     const r = p.run(
-      withS((s) => {
+      perPixel((s) => {
         s.bw.hatchAngleDeg = 0;
         s.bw.crossAngleDeg = 90;
         s.bw.shadeSettings[1] = { style: 'cross', spacingMm: 3, widthMm: 0.9, auto: false };
@@ -452,21 +452,23 @@ describe('Pipeline render options', () => {
     p.dispose();
   });
 
-  it('colour regions give a gradient one shade and re-run from quantize when toggled', () => {
+  it('colour regions give a gentle gradient one shade and re-run from quantize when toggled', () => {
     expect(DEFAULT_SETTINGS.bw.regions).toBe(true);
     expect(dirtyFrom(DEFAULT_SETTINGS, perPixel())).toBe('quantize');
     const stages: Stage[] = [];
     const p = new Pipeline(cv, { onStage: (st) => stages.push(st) });
-    p.setImage(gradientImage(400, 200));
-    const fills = (r: ReturnType<Pipeline['run']>) => r.doc.layers[0].items.filter((i) => i.kind === 'fill').length;
-    const regions = p.run(DEFAULT_SETTINGS);
+    // A gentle sky-like gradient (gray 120 to 200) next to a black strip, so per pixel it spans shades.
+    p.setImage(makeImage(400, 200, (x) => (x < 60 ? [0, 0, 0, 255] : [120 + Math.round((80 * (x - 60)) / 339), 140 + Math.round((80 * (x - 60)) / 339), 230, 255])));
+    const strokes = (s: Settings) => p.run(s).doc.layers[0].items.filter((i) => i.kind === 'stroke').length;
+    // Outline strokes = strokes with outlines on minus off (the hatching is the same).
+    const outlines = (s: Settings) => strokes(s) - strokes({ ...s, outlines: false });
+    expect(outlines(DEFAULT_SETTINGS)).toBe(0);
     stages.length = 0;
-    const pixels = p.run(perPixel());
+    p.run(perPixel());
     expect(stages).toEqual(['quantize', 'cleanup', 'render']);
-    // Per pixel, the gradient is cut into all shades (its dark end is solid black); as one
-    // region it is one mid shade, hatched, with no black fill.
-    expect(fills(pixels)).toBeGreaterThan(0);
-    expect(fills(regions)).toBe(0);
+    // Per pixel, the gradient crosses shade borders, which get outlines; as one region it is
+    // one shade, so there is no border inside it.
+    expect(outlines(perPixel())).toBeGreaterThan(0);
     p.dispose();
   });
 

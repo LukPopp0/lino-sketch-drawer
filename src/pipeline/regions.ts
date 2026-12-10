@@ -4,6 +4,7 @@
 // surroundings in colour but not in brightness keep their shape.
 import type { CV } from './cv';
 import type { Mat } from '@techstark/opencv-js';
+import type { LabelMap } from '../model/mask';
 
 /** Working resolution of the segmentation (px per mm), at most the photo's own. */
 export const SEGMENT_PX_PER_MM = 4;
@@ -11,8 +12,18 @@ export const SEGMENT_PX_PER_MM = 4;
 const SUPERPIXEL_MM = 2;
 /** SLIC weight of distance against colour difference. */
 const COMPACTNESS = 10;
-/** Neighbours merge while the mean Lab difference across their border stays below this. */
+/**
+ * Neighbours merge while the mean Lab difference of the pixel pairs across their border (one
+ * pair per 0.25 mm) stays below this; a sky gradient is far below it. A dark-to-light ramp
+ * can also be below it, so MAX_MEAN_DIFF keeps its ends apart.
+ */
 export const SOFT_BORDER = 4;
+/**
+ * Two regions (both at least the minimum size) whose mean colours differ by more than this
+ * (Lab) never merge, however soft their border: a wide shading ramp keeps its dark and light
+ * ends. A sky's light and dark ends differ by less.
+ */
+export const MAX_MEAN_DIFF = 40;
 /** Regions below this area (mm2) are always merged into a neighbour. */
 const MIN_REGION_MM2 = 4;
 /** A border counts as a clear edge from this mean Lab contrast on. */
@@ -181,9 +192,10 @@ export function borderContrast(region: Int32Array, w: number, h: number, lab: Fl
 
 /**
  * Merges neighbouring regions, softest border first, while the mean Lab difference across the
- * shared border stays below maxEdge. A smooth gradient has no edge, so a gradient sky becomes
- * one region; a real object edge stops the merge. Regions smaller than minSize px always merge
- * (into the neighbour with the softest border).
+ * shared border stays below maxEdge and their mean colours differ by at most maxMeanDiff. A
+ * smooth gradient has no edge, so a gradient sky becomes one region; a real object edge, or a
+ * dark and a light area joined by a ramp, stays apart. Regions smaller than minSize px always
+ * merge (into the neighbour with the softest border).
  */
 export function mergeRegions(
   lab: Float32Array,
@@ -192,11 +204,27 @@ export function mergeRegions(
   h: number,
   maxEdge: number,
   minSize: number,
+  maxMeanDiff = MAX_MEAN_DIFF,
 ): { region: Int32Array; count: number } {
   let m = 0;
   for (const l of label) m = Math.max(m, l + 1);
   const size = new Float64Array(m);
-  for (const l of label) size[l]++;
+  const sum = new Float64Array(3 * m); // Lab sums per region
+  for (let i = 0; i < label.length; i++) {
+    const l = label[i];
+    size[l]++;
+    sum[3 * l] += lab[3 * i];
+    sum[3 * l + 1] += lab[3 * i + 1];
+    sum[3 * l + 2] += lab[3 * i + 2];
+  }
+  const meanDiff = (a: number, b: number) => {
+    let d2 = 0;
+    for (let c = 0; c < 3; c++) {
+      const d = sum[3 * a + c] / size[a] - sum[3 * b + c] / size[b];
+      d2 += d * d;
+    }
+    return Math.sqrt(d2);
+  };
   // edges[a]: neighbour -> [sum of pair differences, number of pairs] (kept symmetric)
   const edges: Map<number, [number, number]>[] = Array.from({ length: m }, () => new Map());
   for (const [key, [s, c]] of borderStats(label, w, h, lab, m)) {
@@ -251,8 +279,11 @@ export function mergeRegions(
     const [c, a, b, sa, sb] = pop();
     if (!alive[a] || !alive[b] || stamp[a] !== sa || stamp[b] !== sb) continue;
     if (c > maxEdge) break;
+    // Too different in colour to be one area, however soft the border.
+    if (Math.min(size[a], size[b]) >= minSize && meanDiff(a, b) > maxMeanDiff) continue;
     // Merge b into a.
     size[a] += size[b];
+    for (let k = 0; k < 3; k++) sum[3 * a + k] += sum[3 * b + k];
     alive[b] = 0;
     parent[b] = a;
     for (const [x, eb] of edges[b]) {
@@ -277,8 +308,32 @@ export function mergeRegions(
   return connectedRelabel(out, w, h);
 }
 
+/**
+ * Shade of each region after cleanup: the most common label among its pixels. Cleanup can move
+ * a region of up to the minimum area into another shade, so the shades the region outlines
+ * compare must come from the cleaned labels, not from quantizing.
+ */
+export function regionShades(sg: Segmentation, labels: LabelMap): Int32Array {
+  const { width: W, height: H, data, count: shades } = labels;
+  const votes = new Int32Array(sg.count * shades);
+  for (let y = 0; y < H; y++) {
+    const row = Math.min(sg.height - 1, Math.floor((y * sg.height) / H)) * sg.width;
+    for (let x = 0; x < W; x++) {
+      const r = sg.region[row + Math.min(sg.width - 1, Math.floor((x * sg.width) / W))];
+      votes[r * shades + data[y * W + x]]++;
+    }
+  }
+  const out = new Int32Array(sg.count);
+  for (let r = 0; r < sg.count; r++) {
+    let best = 0;
+    for (let l = 1; l < shades; l++) if (votes[r * shades + l] > votes[r * shades + best]) best = l;
+    out[r] = best;
+  }
+  return out;
+}
+
 /** Splits an RGB photo into colour regions on a small Lab copy (see the file comment). */
-export function segmentRegions(cv: CV, rgb: Mat, pxPerMm: number): Segmentation {
+export function segmentRegions(cv: CV, rgb: Mat, pxPerMm: number, softBorder = SOFT_BORDER): Segmentation {
   const seg = Math.min(SEGMENT_PX_PER_MM, pxPerMm);
   const w = Math.max(1, Math.round((rgb.cols * seg) / pxPerMm));
   const h = Math.max(1, Math.round((rgb.rows * seg) / pxPerMm));
@@ -297,15 +352,17 @@ export function segmentRegions(cv: CV, rgb: Mat, pxPerMm: number): Segmentation 
     labMat.delete();
   }
   const superpixels = slic(lab, w, h, SUPERPIXEL_MM * seg, COMPACTNESS);
-  const { region, count } = mergeRegions(lab, superpixels, w, h, SOFT_BORDER, MIN_REGION_MM2 * seg * seg);
+  const { region, count } = mergeRegions(lab, superpixels, w, h, softBorder, MIN_REGION_MM2 * seg * seg);
   return { width: w, height: h, region, count, lab, pxPerMm: seg };
 }
 
 /**
  * Keeps neighbouring shapes apart in tone: when two large regions meet at a clear edge but got
  * the same shade although their mean grays differ by at least minGrayDiff, the darker one moves
- * one shade darker. Nothing moves lighter (that would lose its contrast to lighter neighbours);
- * a pair that is already the darkest shade keeps it and gets a border outline instead.
+ * one shade darker. Nothing moves lighter (that would lose its contrast to lighter neighbours),
+ * and a region does not move into the shade of another neighbour it must stay apart from (that
+ * would erase that edge instead). Pairs left in one shade keep it: above black they get a
+ * border outline (`sameShadeBorders`), two black ones simply stay black.
  * Each region moves at most once; pairs with the largest gray difference go first.
  */
 export function separateShades(
@@ -319,13 +376,18 @@ export function separateShades(
   const m = sg.count;
   const area = new Int32Array(m);
   for (const r of sg.region) area[r]++;
+  // Neighbours that must stay apart: large, clear edge, clearly different gray.
+  const distinct: number[][] = Array.from({ length: m }, () => []);
   const pairs: [number, number, number][] = [];
   for (const [key, c] of borderContrast(sg.region, sg.width, sg.height, sg.lab, m)) {
     const a = Math.floor(key / m);
     const b = key % m;
-    if (c < minEdge || area[a] < minArea || area[b] < minArea || band[a] !== band[b]) continue;
+    if (c < minEdge || area[a] < minArea || area[b] < minArea) continue;
     const d = Math.abs(meanGray[a] - meanGray[b]);
-    if (d >= minGrayDiff) pairs.push([d, a, b]);
+    if (d < minGrayDiff) continue;
+    distinct[a].push(b);
+    distinct[b].push(a);
+    if (band[a] === band[b]) pairs.push([d, a, b]);
   }
   pairs.sort((p, q) => q[0] - p[0]);
   const out = Int32Array.from(band);
@@ -333,10 +395,12 @@ export function separateShades(
   for (const [, a, b] of pairs) {
     if (out[a] !== out[b]) continue;
     const dark = meanGray[a] < meanGray[b] ? a : b;
-    if (!moved[dark] && out[dark] > 0) {
-      out[dark]--;
-      moved[dark] = 1;
-    }
+    if (moved[dark] || out[dark] === 0) continue;
+    // Moving down must not merge it with another neighbour that has to stay apart.
+    const target = out[dark] - 1;
+    if (distinct[dark].some((n) => out[n] === target)) continue;
+    out[dark] = target;
+    moved[dark] = 1;
   }
   return out;
 }
@@ -345,19 +409,34 @@ export function separateShades(
  * Border runs between large regions that share a shade and meet at a clear edge: neither the
  * shade outlines nor a fill edge shows those. Each border is drawn once, by the region with the
  * lower id; the image border is left out. Solid black (shade 0) gets none: a black line on a
- * black fill would not show. `contours` traces a 0/1 mask of the region map and
- * returns flat [x0, y0, ...] px point lists. Returns polylines in region-map px.
+ * black fill would not show. `contours(mask, width, height)` traces a 0/1 mask (one region's
+ * bounding box with a 1 px frame) and returns flat [x0, y0, ...] point lists in mask px.
+ * Returns polylines in region-map px.
  */
 export function sameShadeBorders(
   sg: Segmentation,
   band: Int32Array,
   minArea: number,
   minEdge: number,
-  contours: (mask: Uint8Array) => number[][],
+  contours: (mask: Uint8Array, maskWidth: number, maskHeight: number) => number[][],
 ): { points: number[]; closed: boolean }[] {
   const { width: w, height: h, region, count: m } = sg;
   const area = new Int32Array(m);
-  for (const r of region) area[r]++;
+  // Bounding box per region, so each contour trace only covers its own region.
+  const x0 = new Int32Array(m).fill(w);
+  const y0 = new Int32Array(m).fill(h);
+  const x1 = new Int32Array(m).fill(-1);
+  const y1 = new Int32Array(m).fill(-1);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const r = region[y * w + x];
+      area[r]++;
+      if (x < x0[r]) x0[r] = x;
+      if (x > x1[r]) x1[r] = x;
+      if (y < y0[r]) y0[r] = y;
+      if (y > y1[r]) y1[r] = y;
+    }
+  }
   const contrast = borderContrast(region, w, h, sg.lab, m);
   const big = (r: number) => area[r] >= minArea;
   const drawn = (a: number, b: number) =>
@@ -374,9 +453,17 @@ export function sameShadeBorders(
       const i = y * w + x;
       return drawn(r, region[i - 1]) || drawn(r, region[i + 1]) || drawn(r, region[i - w]) || drawn(r, region[i + w]);
     };
-    const mask = new Uint8Array(w * h);
-    for (let i = 0; i < mask.length; i++) mask[i] = region[i] === r ? 1 : 0;
-    for (const flat of contours(mask)) {
+    // Mask of the bounding box plus a 1 px empty frame; contours come back in mask px.
+    const ox = x0[r] - 1;
+    const oy = y0[r] - 1;
+    const mw = x1[r] - x0[r] + 3;
+    const mh = y1[r] - y0[r] + 3;
+    const mask = new Uint8Array(mw * mh);
+    for (let y = y0[r]; y <= y1[r]; y++) {
+      for (let x = x0[r]; x <= x1[r]; x++) if (region[y * w + x] === r) mask[(y - oy) * mw + (x - ox)] = 1;
+    }
+    for (const local of contours(mask, mw, mh)) {
+      const flat = local.map((v, i) => v + (i % 2 === 0 ? ox : oy));
       const n = flat.length / 2;
       if (n < 3) continue;
       const kept = Array.from({ length: n }, (_, i) => keep(flat[2 * i], flat[2 * i + 1]));
