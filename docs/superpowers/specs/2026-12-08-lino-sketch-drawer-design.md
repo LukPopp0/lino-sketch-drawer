@@ -88,6 +88,12 @@ The mode is picked first; the controls below it change with the mode.
   background stays one shade; changed 2026-12-09 from equal-count
   quantiles, which cut through the largest flat area), each one
   adjustable.
+- **Colour regions** (toggle, default on; added 2026-12-09, #34): shades
+  are picked per region of similar colour instead of per pixel (see
+  pipeline step 4). A gradient sky stays one shade, and a shape that
+  differs from its surroundings in colour but not in brightness (a
+  mountain against the sky, a fox in grass) keeps its own shade or an
+  outline. Off: shades follow each pixel's gray.
 
 ### Color
 
@@ -128,6 +134,22 @@ affects (cached intermediate results), debounced.
    between shades; a minimum line change therefore re-runs this step.
 4. **Quantize** (see "Modes").
    - B/W: grayscale, split into N shade bands (2-8) at the thresholds.
+   - B/W with colour regions (default): first segment the smoothed photo
+     on a small Lab copy (4 px/mm): SLIC superpixels of about 2 mm, then
+     merge neighbours while the mean Lab difference of the pixel pairs
+     across their shared border (one pair per 0.25 mm) stays below 4 and
+     their mean colours differ by at most 40 (a sky gradient merges; a
+     real object edge, or a dark and a light area joined by a shading
+     ramp, stays apart); regions under 4 mm2 are absorbed. This is a
+     cached step that re-runs only with step 1-3. Every pixel takes its
+     region's mean gray, and the thresholds (automatic or set by hand) are
+     applied to those region tones. Two large regions (20 mm2 or more)
+     that meet at a clear edge (mean Lab contrast 6 or more) but land in
+     the same shade although their grays differ by 10 or more: the darker
+     one moves one shade darker, unless that shade already holds another
+     such neighbour of it (never lighter; two black ones stay black). So
+     hand-set thresholds decide the shades of the region tones, and this
+     step can still move a region one shade darker.
    - Color: palette (automatic k-means with N+1 clusters, one of which is
      matched to the paper color; manual and eyedropper colors replace
      clusters), then nearest-color assignment in Lab.
@@ -154,9 +176,11 @@ affects (cached intermediate results), debounced.
      fill already has a crisp edge). Contours enclosing less than 10 x the
      minimum area (small regions, and small holes in a hatched region) get
      no outline, so textured areas do not print as a black mass. With 2
-     shades there is no hatched shade, so there are no outlines.
+     shades there is no hatched shade, so there are no band outlines.
      (Changed 2026-12-09; before, every region of every non-white band was
-     outlined.)
+     outlined.) With colour regions, clear edges between two large regions
+     that still share a shade after clean up (other than solid black) are
+     outlined too, once per border.
    - Color mode: each color is a flat filled layer; no hatching.
 7. **Vectorize.** Filled regions (solid black, color layers) via
    `findContours` with hierarchy (holes kept), simplified with
@@ -198,6 +222,7 @@ Black and white:
 | Mode    (*) B/W  ( ) Color  |            preview                |
 | -- Black and white -------- |    (sketch / original / overlay)  |
 | Shades        [4]  (2-8)    |                                   |
+| [x] Colour regions          |                                   |
 |   1 black     solid         |                                   |
 |   2 dark      [cross v] 2.0 |                                   |
 |   3 light     [lines v] 3.0 |                                   |

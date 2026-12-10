@@ -1,6 +1,7 @@
 import type { CV } from './cv';
 import type { Mat } from '@techstark/opencv-js';
 import type { LabelMap } from '../model/mask';
+import { CLEAR_EDGE, LARGE_REGION_MM2, SEPARATE_GRAY, separateShades, type Segmentation } from './regions';
 
 /** Sorts, clamps to 1..255 and forces strictly increasing values. */
 export function normalizeThresholds(input: number[]): number[] {
@@ -116,6 +117,65 @@ export function quantizeGray(
       data[i] = label;
     }
     return { labels: { width: gray.cols, height: gray.rows, data, count: shades }, thresholds: t, method };
+  } finally {
+    gray.delete();
+  }
+}
+
+/**
+ * B/W quantizing by colour regions: every pixel takes its region's mean gray, the shades are
+ * picked from those region tones (multi-level Otsu, or the supplied thresholds), and large
+ * neighbouring regions that would share a shade although they differ clearly are kept apart
+ * (`separateShades`). Returns the shade of every region too, for the region outlines.
+ */
+export function quantizeRegions(
+  cv: CV,
+  rgb: Mat,
+  sg: Segmentation,
+  shades: number,
+  thresholds: number[] | null,
+): { labels: LabelMap; thresholds: number[]; method: ThresholdMethod | null; bands: Int32Array } {
+  const gray = new cv.Mat();
+  try {
+    cv.cvtColor(rgb, gray, cv.COLOR_RGB2GRAY);
+    const px = gray.data as Uint8Array;
+    const W = gray.cols;
+    const H = gray.rows;
+    const regionOf = new Int32Array(W * H);
+    const sum = new Float64Array(sg.count);
+    const cnt = new Float64Array(sg.count);
+    for (let y = 0; y < H; y++) {
+      const row = Math.min(sg.height - 1, Math.floor((y * sg.height) / H)) * sg.width;
+      for (let x = 0; x < W; x++) {
+        const r = sg.region[row + Math.min(sg.width - 1, Math.floor((x * sg.width) / W))];
+        const i = y * W + x;
+        regionOf[i] = r;
+        sum[r] += px[i];
+        cnt[r]++;
+      }
+    }
+    const meanGray = new Float64Array(sg.count);
+    const hist = new Float64Array(256);
+    for (let r = 0; r < sg.count; r++) {
+      if (!cnt[r]) continue;
+      meanGray[r] = sum[r] / cnt[r];
+      hist[Math.round(meanGray[r])] += cnt[r];
+    }
+    let raw = thresholds;
+    let method: ThresholdMethod | null = null;
+    if (!raw || raw.length !== shades - 1) ({ thresholds: raw, method } = otsuThresholds(hist, shades));
+    const t = normalizeThresholds(raw);
+    const band = new Int32Array(sg.count);
+    for (let r = 0; r < sg.count; r++) {
+      let l = 0;
+      while (l < t.length && meanGray[r] >= t[l]) l++;
+      band[r] = l;
+    }
+    const minArea = LARGE_REGION_MM2 * sg.pxPerMm * sg.pxPerMm;
+    const bands = separateShades(sg, meanGray, band, minArea, CLEAR_EDGE, SEPARATE_GRAY);
+    const data = new Uint8Array(W * H);
+    for (let i = 0; i < data.length; i++) data[i] = bands[regionOf[i]];
+    return { labels: { width: W, height: H, data, count: shades }, thresholds: t, method, bands };
   } finally {
     gray.delete();
   }

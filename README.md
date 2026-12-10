@@ -13,7 +13,9 @@ Live app: https://lukpopp.com/lino-sketch-drawer/
    - **Black and white:** pick 2 to 8 shades. The darkest is solid black, the lightest is carved
      away, and the ones in between are hatched (lines or cross-hatch). Leave "Auto" on, or set
      style, spacing and line width per shade by hand. Move the threshold sliders to change which
-     tones fall into which shade.
+     tones fall into which shade. "Colour regions" (on by default) gives each area of similar
+     colour one shade, so a gradient sky stays one shade and a shape that differs from its
+     surroundings only in colour keeps its outline; switch it off to shade every pixel by its gray.
    - **Color:** pick 2 to 6 inks plus the paper color. The inks are taken from the photo; type a
      color, use the color picker or take one from the photo with the eyedropper to lock it.
      Swatches are numbered in print order, lightest ink first; the arrows change the order.
