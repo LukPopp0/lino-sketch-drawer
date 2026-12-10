@@ -94,6 +94,11 @@
     <span class="unit">2 to 8</span>
   </div>
 
+  <label class="check" title="One shade per area of similar colour: a gradient sky stays one shade, and shapes that differ from their surroundings only in colour keep their outline. Off: shades follow the gray of every pixel.">
+    <input type="checkbox" checked={bw.regions} onchange={(e) => setBw({ regions: (e.currentTarget as HTMLInputElement).checked })} />
+    Colour regions
+  </label>
+
   <table class="shades">
     <caption class="visually-hidden">Shades from black to white</caption>
     <thead>
@@ -258,6 +263,10 @@
 </section>
 
 <style>
+  .check {
+    display: block;
+    margin: 0.4rem 0;
+  }
   .shades {
     width: 100%;
     border-collapse: collapse;

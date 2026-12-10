@@ -12,8 +12,8 @@
   const outlineHint = $derived(
     settings.mode === 'color'
       ? 'Outlines are drawn in black and white mode only'
-      : settings.bw.shades < 3
-        ? 'Outlines border hatched shades; with 2 shades there are none'
+      : settings.bw.shades < 3 && !settings.bw.regions
+        ? 'Outlines border hatched shades; with 2 shades and colour regions off there are none'
         : undefined,
   );
 

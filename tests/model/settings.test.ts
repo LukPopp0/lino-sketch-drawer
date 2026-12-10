@@ -26,6 +26,13 @@ describe('clampSettings', () => {
     expect(clampSettings({ mode: 'color' }).mode).toBe('color');
     expect(clampSettings({ bw: { crossAngleDeg: 60 } }).bw.crossAngleDeg).toBe(60);
   });
+
+  it('keeps colour regions on unless switched off (old saved settings have no flag)', () => {
+    expect(DEFAULT_SETTINGS.bw.regions).toBe(true);
+    expect(clampSettings({ bw: {} }).bw.regions).toBe(true);
+    expect(clampSettings({ bw: { regions: 'no' } }).bw.regions).toBe(true);
+    expect(clampSettings({ bw: { regions: false } }).bw.regions).toBe(false);
+  });
   it('resizes shadeSettings, swatches and order', () => {
     const s = clampSettings({ bw: { shades: 6 }, color: { count: 5 } });
     expect(s.bw.shadeSettings.length).toBe(6);

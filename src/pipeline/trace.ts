@@ -2,6 +2,7 @@ import type { CV } from './cv';
 import type { LabelMap, Mask } from '../model/mask';
 import type { FillShape, Pt, StrokeLine } from '../model/vector';
 import type { Segment } from '../hatch/hatch';
+import { CLEAR_EDGE, LARGE_REGION_MM2, sameShadeBorders, type Segmentation } from './regions';
 
 type CvMat = InstanceType<CV['Mat']>;
 
@@ -194,4 +195,50 @@ export function segmentsToStrokes(segs: Segment[], pxPerMm: number, widthMm: num
     widthMm,
     closed: false,
   }));
+}
+
+/**
+ * Outline strokes (mm) for clear edges between large colour regions that share a shade (see
+ * `sameShadeBorders`). segPxPerMm: region-map px per mm.
+ */
+export function traceRegionBorders(
+  cv: CV,
+  sg: Segmentation,
+  bands: Int32Array,
+  segPxPerMm: number,
+  widthMm: number,
+): StrokeLine[] {
+  const contours = (mask: Uint8Array): number[][] => {
+    const mat = new cv.Mat(sg.height, sg.width, cv.CV_8UC1);
+    const found = new cv.MatVector();
+    const hierarchy = new cv.Mat();
+    try {
+      mat.data.set(mask);
+      cv.findContours(mat, found, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_NONE);
+      const out: number[][] = [];
+      for (let i = 0; i < found.size(); i++) {
+        const c = found.get(i);
+        out.push(Array.from(c.data32S as Int32Array));
+        c.delete();
+      }
+      return out;
+    } finally {
+      mat.delete();
+      found.delete();
+      hierarchy.delete();
+    }
+  };
+  const minArea = LARGE_REGION_MM2 * segPxPerMm * segPxPerMm;
+  const tolPx = 0.25 * widthMm * segPxPerMm;
+  const out: StrokeLine[] = [];
+  for (const run of sameShadeBorders(sg, bands, minArea, CLEAR_EDGE, contours)) {
+    const flat = simplifyRun(cv, run.points, run.closed, tolPx);
+    if (flat.length < 4) continue;
+    const points: Pt[] = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) {
+      points.push([(flat[i] + 0.5) / segPxPerMm, (flat[i + 1] + 0.5) / segPxPerMm]);
+    }
+    out.push({ kind: 'stroke', points, widthMm, closed: run.closed });
+  }
+  return out;
 }

@@ -16,10 +16,11 @@ import {
   shadeTargetDarkness,
 } from '../hatch/tone';
 import { prepare, type Prepared } from './prepare';
-import { quantizeGray, type ThresholdMethod } from './quantize-gray';
+import { quantizeGray, quantizeRegions, type ThresholdMethod } from './quantize-gray';
+import { segmentRegions, type Segmentation } from './regions';
 import { quantizeColor } from './quantize-color';
 import { cleanupLabels } from './cleanup';
-import { colorLayerMasks, segmentsToStrokes, traceFills, traceOutlines } from './trace';
+import { colorLayerMasks, segmentsToStrokes, traceFills, traceOutlines, traceRegionBorders } from './trace';
 import { composeDoc } from './compose';
 
 export type Stage = 'prepare' | 'quantize' | 'cleanup' | 'render';
@@ -71,6 +72,7 @@ export function dirtyFrom(prev: Settings | null, next: Settings): Stage | null {
   if (
     p.mode !== n.mode ||
     p.bw.shades !== n.bw.shades ||
+    p.bw.regions !== n.bw.regions ||
     !same(p.bw.thresholds, n.bw.thresholds) ||
     p.color.count !== n.color.count ||
     p.color.paperHex !== n.color.paperHex ||
@@ -87,6 +89,8 @@ interface QuantOut {
   thresholds: number[] | null;
   thresholdMethod: ThresholdMethod | null;
   palette: string[] | null;
+  /** B/W colour regions and the shade of each, for the region outlines; null when off. */
+  regions: { sg: Segmentation; bands: Int32Array } | null;
 }
 
 /**
@@ -126,6 +130,8 @@ export class Pipeline {
   private disposed = false;
   private prev: Settings | null = null;
   private prepared: Prepared | null = null;
+  /** Colour regions of the prepared photo; computed on first use, dropped with it. */
+  private segmentation: Segmentation | null = null;
   private quant: QuantOut | null = null;
   private cleaned: LabelMap | null = null;
   private result: PipelineResult | null = null;
@@ -149,6 +155,7 @@ export class Pipeline {
   private invalidate(): void {
     this.prepared?.rgb.delete();
     this.prepared = null;
+    this.segmentation = null;
     this.quant = null;
     this.cleaned = null;
     this.result = null;
@@ -180,18 +187,30 @@ export class Pipeline {
     this.hooks?.onStage?.('prepare');
     this.prepared?.rgb.delete();
     this.prepared = null;
+    this.segmentation = null;
     this.prepared = prepare(this.cv, this.image as ImageData, s);
   }
 
   private runQuantize(s: Settings): void {
     this.hooks?.onStage?.('quantize');
-    const { rgb } = this.prepared as Prepared;
-    if (s.mode === 'bw') {
+    const { rgb, pxPerMm } = this.prepared as Prepared;
+    if (s.mode === 'bw' && s.bw.regions) {
+      this.segmentation ??= segmentRegions(this.cv, rgb, pxPerMm);
+      const sg = this.segmentation;
+      const r = quantizeRegions(this.cv, rgb, sg, s.bw.shades, s.bw.thresholds);
+      this.quant = {
+        labels: r.labels,
+        thresholds: r.thresholds,
+        thresholdMethod: r.method,
+        palette: null,
+        regions: { sg, bands: r.bands },
+      };
+    } else if (s.mode === 'bw') {
       const r = quantizeGray(this.cv, rgb, s.bw.shades, s.bw.thresholds);
-      this.quant = { labels: r.labels, thresholds: r.thresholds, thresholdMethod: r.method, palette: null };
+      this.quant = { labels: r.labels, thresholds: r.thresholds, thresholdMethod: r.method, palette: null, regions: null };
     } else {
       const r = quantizeColor(this.cv, rgb, s.color);
-      this.quant = { labels: r.labels, thresholds: null, thresholdMethod: null, palette: r.palette };
+      this.quant = { labels: r.labels, thresholds: null, thresholdMethod: null, palette: r.palette, regions: null };
     }
   }
 
@@ -261,11 +280,16 @@ export class Pipeline {
       items.push(...segmentsToStrokes(segs, pxPerMm, sh.widthMm));
     }
     if (s.outlines) {
-      // Hatched shades own their borders; regions under OUTLINE_MIN_AREA_FACTOR x the minimum
-      // area keep their fill or hatch but get no outline.
+      // Hatched shades own their borders; contours enclosing less than OUTLINE_MIN_AREA_FACTOR x
+      // the minimum area keep their fill or hatch but get no outline.
       const minAreaPx = OUTLINE_MIN_AREA_FACTOR * s.minAreaMm2 * pxPerMm * pxPerMm;
       const hatched = (l: number) => l > 0 && l < shades - 1;
       items.push(...traceOutlines(this.cv, labels, hatched, pxPerMm, s.minLineMm, tolPx, minAreaPx));
+      // Clear edges between large colour regions that share a shade.
+      if (quant.regions) {
+        const { sg, bands } = quant.regions;
+        items.push(...traceRegionBorders(this.cv, sg, bands, sg.width / widthMm, s.minLineMm));
+      }
     }
     const layer: Layer = { id: 'sketch', name: 'Sketch', colorHex: '#000000', empty: false, items };
     return {

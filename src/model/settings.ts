@@ -28,6 +28,8 @@ export interface Settings {
     shadeSettings: ShadeSetting[];
     hatchAngleDeg: number;
     crossAngleDeg: 90 | 60;
+    /** Colour regions: one tone per region of similar colour (see pipeline/regions.ts). */
+    regions: boolean;
   };
   color: {
     count: number;
@@ -64,6 +66,7 @@ function buildDefaults(): Settings {
       shadeSettings: Array.from({ length: 4 }, () => ({ ...DEFAULT_SHADE })),
       hatchAngleDeg: 45,
       crossAngleDeg: 90,
+      regions: true,
     },
     color: {
       count: 3,
@@ -182,6 +185,7 @@ export function clampSettings(input: unknown): Settings {
       shadeSettings: resize(bw.shadeSettings, shades, shade),
       hatchAngleDeg: num(bw.hatchAngleDeg, 0, 180, d.bw.hatchAngleDeg),
       crossAngleDeg: bw.crossAngleDeg === 60 || bw.crossAngleDeg === 90 ? bw.crossAngleDeg : d.bw.crossAngleDeg,
+      regions: bool(bw.regions, d.bw.regions),
     },
     color: {
       count,

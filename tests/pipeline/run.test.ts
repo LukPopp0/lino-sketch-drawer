@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { getCv } from '../helpers/cv';
-import { gradientImage, solidImage, threeAreasImage } from '../helpers/images';
+import { gradientImage, makeImage, solidImage, threeAreasImage } from '../helpers/images';
 import { DEFAULT_SETTINGS, type Settings } from '../../src/model/settings';
 import type { Layer } from '../../src/model/vector';
 import { dirtyFrom, Pipeline, type Stage } from '../../src/pipeline/run';
@@ -16,6 +16,12 @@ const withS = (patch: (s: Settings) => void): Settings => {
   patch(s);
   return s;
 };
+/** Settings with colour regions off: shades from per-pixel gray (gradients keep their bands). */
+const perPixel = (patch: (s: Settings) => void = () => {}): Settings =>
+  withS((s) => {
+    s.bw.regions = false;
+    patch(s);
+  });
 
 describe('dirtyFrom', () => {
   it('maps changes to the first affected stage', () => {
@@ -33,7 +39,7 @@ describe('Pipeline', () => {
   it('renders B/W defaults on a gradient', () => {
     const p = new Pipeline(cv);
     p.setImage(gradientImage(800, 400));
-    const r = p.run(DEFAULT_SETTINGS);
+    const r = p.run(perPixel());
     p.dispose();
     expect(r.doc.widthMm).toBeCloseTo(150, 6);
     expect(r.doc.heightMm).toBeCloseTo(75, 6);
@@ -220,8 +226,8 @@ describe('Pipeline output content', () => {
   it('mirror flips x about the print width', () => {
     const p = new Pipeline(cv);
     p.setImage(gradientImage(400, 200));
-    const plain = p.run(DEFAULT_SETTINGS);
-    const mirrored = p.run(withS((s) => (s.mirror = true)));
+    const plain = p.run(perPixel());
+    const mirrored = p.run(perPixel((s) => (s.mirror = true)));
     p.dispose();
     const fillPt = (r: typeof plain) => {
       const f = r.doc.layers[0].items.find((i) => i.kind === 'fill');
@@ -409,8 +415,8 @@ describe('Pipeline render options', () => {
     // hatching is the same in both runs, so the difference is the outlines.
     const strokes = (r: ReturnType<Pipeline['run']>) =>
       r.doc.layers[0].items.filter((i) => i.kind === 'stroke');
-    const on = strokes(p.run(DEFAULT_SETTINGS));
-    const off = strokes(p.run(withS((s) => (s.outlines = false))));
+    const on = strokes(p.run(perPixel()));
+    const off = strokes(p.run(perPixel((s) => (s.outlines = false))));
     expect(on.length).toBeGreaterThan(off.length);
     expect(off.every((i) => i.kind === 'stroke' && !i.closed && i.points.length === 2)).toBe(true);
     p.dispose();
@@ -421,7 +427,7 @@ describe('Pipeline render options', () => {
     const p = new Pipeline(cv);
     p.setImage(threeAreasImage(600, 200));
     const three = (outlines: boolean) =>
-      withS((s) => {
+      perPixel((s) => {
         s.bw.shades = 3;
         s.bw.shadeSettings = s.bw.shadeSettings.slice(0, 3);
         s.outlines = outlines;
@@ -437,12 +443,52 @@ describe('Pipeline render options', () => {
     }
     // Two shades have no hatched shade, so outlines add nothing.
     const two = (outlines: boolean) =>
-      withS((s) => {
+      perPixel((s) => {
         s.bw.shades = 2;
         s.bw.shadeSettings = s.bw.shadeSettings.slice(0, 2);
         s.outlines = outlines;
       });
     expect(strokes(p.run(two(true)))).toEqual(strokes(p.run(two(false))));
+    p.dispose();
+  });
+
+  it('colour regions give a gradient one shade and re-run from quantize when toggled', () => {
+    expect(DEFAULT_SETTINGS.bw.regions).toBe(true);
+    expect(dirtyFrom(DEFAULT_SETTINGS, perPixel())).toBe('quantize');
+    const stages: Stage[] = [];
+    const p = new Pipeline(cv, { onStage: (st) => stages.push(st) });
+    p.setImage(gradientImage(400, 200));
+    const fills = (r: ReturnType<Pipeline['run']>) => r.doc.layers[0].items.filter((i) => i.kind === 'fill').length;
+    const regions = p.run(DEFAULT_SETTINGS);
+    stages.length = 0;
+    const pixels = p.run(perPixel());
+    expect(stages).toEqual(['quantize', 'cleanup', 'render']);
+    // Per pixel, the gradient is cut into all shades (its dark end is solid black); as one
+    // region it is one mid shade, hatched, with no black fill.
+    expect(fills(pixels)).toBeGreaterThan(0);
+    expect(fills(regions)).toBe(0);
+    p.dispose();
+  });
+
+  it('outlines clear edges between colour regions that share a shade', () => {
+    // Navy | light blue | light orange at 2 shades: blue and orange have about the same gray,
+    // so both are white, but they meet at a clear colour edge (at 100 mm).
+    const p = new Pipeline(cv);
+    p.setImage(
+      makeImage(600, 200, (x) => (x < 200 ? [43, 58, 85, 255] : x < 400 ? [170, 200, 240, 255] : [240, 190, 150, 255])),
+    );
+    const two = (outlines: boolean) =>
+      withS((s) => {
+        s.bw.shades = 2;
+        s.bw.shadeSettings = s.bw.shadeSettings.slice(0, 2);
+        s.outlines = outlines;
+      });
+    const strokes = (r: ReturnType<Pipeline['run']>) =>
+      r.doc.layers[0].items.filter((i) => i.kind === 'stroke');
+    expect(strokes(p.run(two(false)))).toHaveLength(0);
+    const lines = strokes(p.run(two(true)));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) for (const [x] of l.points) expect(Math.abs(x - 100)).toBeLessThan(1);
     p.dispose();
   });
 
@@ -536,11 +582,11 @@ describe('Pipeline threshold method', () => {
   it('reports otsu, even spacing, or null for supplied thresholds and color mode', () => {
     const p = new Pipeline(cv);
     p.setImage(gradientImage(400, 200));
-    expect(p.run(DEFAULT_SETTINGS).thresholdMethod).toBe('otsu');
-    expect(p.run(withS((s) => (s.bw.thresholds = [60, 120, 180]))).thresholdMethod).toBeNull();
+    expect(p.run(perPixel()).thresholdMethod).toBe('otsu');
+    expect(p.run(perPixel((s) => (s.bw.thresholds = [60, 120, 180]))).thresholdMethod).toBeNull();
     expect(p.run(colorS()).thresholdMethod).toBeNull();
     p.setImage(solidImage(200, 100, [128, 128, 128, 255]));
-    expect(p.run(DEFAULT_SETTINGS).thresholdMethod).toBe('even');
+    expect(p.run(perPixel()).thresholdMethod).toBe('even');
     p.dispose();
   });
 });
