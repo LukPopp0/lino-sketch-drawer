@@ -104,7 +104,96 @@ export function connectedRelabel(label: Int32Array, w: number, h: number): Int32
   return out;
 }
 
-export type MergeMode = 'ward' | 'mean' | 'edge' | 'edgemean';
+/**
+ * Border runs between large regions that end up in the same shade (so neither the shade
+ * outlines nor a fill edge shows them). Each border is drawn once, by the region with the
+ * lower id. Returns open or closed polylines in region-map px, flattened [x0, y0, ...].
+ * `bandOf` maps a region id to its shade; `contours` traces a 0/1 mask (OpenCV in the caller).
+ */
+export function sameShadeBorders(
+  region: Int32Array,
+  w: number,
+  h: number,
+  minArea: number,
+  bandOf: (r: number) => number,
+  contours: (mask: Uint8Array) => number[][],
+  lab?: Float32Array,
+  minEdge = 0,
+): { points: number[]; closed: boolean }[] {
+  let m = 0;
+  for (const r of region) m = Math.max(m, r + 1);
+  const area = new Int32Array(m);
+  for (const r of region) area[r]++;
+  const big = (r: number) => area[r] >= minArea;
+  // Mean Lab contrast across each border (pair key a * m + b, a < b): soft borders such as a
+  // shadow on a backdrop are region borders but not edges worth carving.
+  const edgeSum = new Map<number, number>();
+  const edgeCnt = new Map<number, number>();
+  if (lab && minEdge > 0) {
+    const add = (i: number, j: number) => {
+      const a = region[i];
+      const b = region[j];
+      if (a === b) return;
+      const key = a < b ? a * m + b : b * m + a;
+      const dl = lab[3 * i] - lab[3 * j];
+      const da = lab[3 * i + 1] - lab[3 * j + 1];
+      const db = lab[3 * i + 2] - lab[3 * j + 2];
+      edgeSum.set(key, (edgeSum.get(key) ?? 0) + Math.sqrt(dl * dl + da * da + db * db));
+      edgeCnt.set(key, (edgeCnt.get(key) ?? 0) + 1);
+    };
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (x + 1 < w) add(i, i + 1);
+        if (y + 1 < h) add(i, i + w);
+      }
+    }
+  }
+  const clear = (a: number, b: number) => {
+    if (!lab || minEdge <= 0) return true;
+    const key = a < b ? a * m + b : b * m + a;
+    return (edgeSum.get(key) ?? 0) / (edgeCnt.get(key) ?? 1) >= minEdge;
+  };
+  const out: { points: number[]; closed: boolean }[] = [];
+  for (let r = 0; r < m; r++) {
+    if (!big(r)) continue;
+    const mask = new Uint8Array(w * h);
+    for (let i = 0; i < mask.length; i++) mask[i] = region[i] === r ? 1 : 0;
+    const keep = (x: number, y: number) => {
+      if (x <= 0 || y <= 0 || x >= w - 1 || y >= h - 1) return false;
+      const i = y * w + x;
+      for (const j of [i - 1, i + 1, i - w, i + w]) {
+        const o = region[j];
+        if (o > r && big(o) && bandOf(o) === bandOf(r) && clear(r, o)) return true;
+      }
+      return false;
+    };
+    for (const flat of contours(mask)) {
+      const n = flat.length / 2;
+      if (n < 3) continue;
+      const kept = Array.from({ length: n }, (_, i) => keep(flat[2 * i], flat[2 * i + 1]));
+      if (!kept.some(Boolean)) continue;
+      if (kept.every(Boolean)) {
+        out.push({ points: flat, closed: true });
+        continue;
+      }
+      const first = kept.indexOf(false);
+      let run: number[] = [];
+      for (let k = 1; k <= n; k++) {
+        const i = (first + k) % n;
+        if (kept[i]) run.push(flat[2 * i], flat[2 * i + 1]);
+        else {
+          if (run.length >= 6) out.push({ points: run, closed: false });
+          run = [];
+        }
+      }
+      if (run.length >= 6) out.push({ points: run, closed: false });
+    }
+  }
+  return out;
+}
+
+export type MergeMode ='ward' | 'mean' | 'edge' | 'edgemean';
 
 /**
  * Greedy merging of adjacent regions, cheapest pair first, while the cost stays below maxCost.
@@ -257,4 +346,78 @@ export function mergeRegions(
   const out = new Int32Array(label.length);
   for (let i = 0; i < label.length; i++) out[i] = find(label[i]);
   return connectedRelabel(out, w, h);
+}
+
+/** Mean Lab contrast across each border between two regions; key a * m + b with a < b. */
+export function borderContrast(region: Int32Array, w: number, h: number, lab: Float32Array, m: number): Map<number, number> {
+  const sum = new Map<number, number>();
+  const cnt = new Map<number, number>();
+  const add = (i: number, j: number) => {
+    const a = region[i];
+    const b = region[j];
+    if (a === b) return;
+    const key = a < b ? a * m + b : b * m + a;
+    const dl = lab[3 * i] - lab[3 * j];
+    const da = lab[3 * i + 1] - lab[3 * j + 1];
+    const db = lab[3 * i + 2] - lab[3 * j + 2];
+    sum.set(key, (sum.get(key) ?? 0) + Math.sqrt(dl * dl + da * da + db * db));
+    cnt.set(key, (cnt.get(key) ?? 0) + 1);
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (x + 1 < w) add(i, i + 1);
+      if (y + 1 < h) add(i, i + w);
+    }
+  }
+  const out = new Map<number, number>();
+  for (const [k, s] of sum) out.set(k, s / (cnt.get(k) as number));
+  return out;
+}
+
+/**
+ * Keeps neighbouring shapes apart in tone: when two large regions meet at a clear edge but got
+ * the same shade although their mean grays differ by at least minGrayDiff, the darker one moves
+ * one shade darker (or, if it is already the darkest, the lighter one one shade lighter).
+ * Each region moves at most once; pairs with the largest gray difference go first.
+ */
+export function separateShades(
+  region: Int32Array,
+  w: number,
+  h: number,
+  lab: Float32Array,
+  meanGray: Float64Array,
+  band: Int32Array,
+  shades: number,
+  minArea: number,
+  minEdge: number,
+  minGrayDiff: number,
+): Int32Array {
+  const m = band.length;
+  const area = new Int32Array(m);
+  for (const r of region) area[r]++;
+  const contrast = borderContrast(region, w, h, lab, m);
+  const pairs: [number, number, number][] = [];
+  for (const [key, c] of contrast) {
+    const a = Math.floor(key / m);
+    const b = key % m;
+    if (c < minEdge || area[a] < minArea || area[b] < minArea || band[a] !== band[b]) continue;
+    const d = Math.abs(meanGray[a] - meanGray[b]);
+    if (d >= minGrayDiff) pairs.push([d, a, b]);
+  }
+  pairs.sort((p, q) => q[0] - p[0]);
+  const out = Int32Array.from(band);
+  const moved = new Uint8Array(m);
+  for (const [, a, b] of pairs) {
+    if (out[a] !== out[b]) continue;
+    const [dark, light] = meanGray[a] < meanGray[b] ? [a, b] : [b, a];
+    if (!moved[dark] && out[dark] > 0) {
+      out[dark]--;
+      moved[dark] = 1;
+    } else if (!moved[light] && out[light] < shades - 1) {
+      out[light]++;
+      moved[light] = 1;
+    }
+  }
+  return out;
 }

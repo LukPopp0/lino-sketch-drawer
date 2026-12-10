@@ -14,7 +14,7 @@ import { hatchForDarkness, shadeTargetDarkness } from '../src/hatch/tone';
 import { segmentsToStrokes, traceFills, traceOutlines } from '../src/pipeline/trace';
 import { composeDoc } from '../src/pipeline/compose';
 import { toSvg } from '../src/export/svg';
-import { mergeRegions, slic, type MergeMode } from '../src/pipeline/regions';
+import { mergeRegions, sameShadeBorders, separateShades, slic, type MergeMode } from '../src/pipeline/regions';
 import { encodePng } from './png';
 import { readRgba, withPatch } from './render-common';
 
@@ -25,6 +25,9 @@ interface Variant {
   segPxPerMm?: number;
   stepMm?: number;
   compactness?: number;
+  regionOutlines?: boolean;
+  minEdge?: number;
+  separate?: number;
 }
 
 it('regions', async () => {
@@ -95,12 +98,19 @@ it('regions', async () => {
       for (const x of rg) hist[x]++;
       const shades = s.bw.shades;
       const { thresholds: t } = otsuThresholds(hist, shades);
-      const data = new Uint8Array(rg.length);
-      for (let i = 0; i < rg.length; i++) {
+      const meanGray = new Float64Array(nreg);
+      let band: Int32Array = new Int32Array(nreg);
+      for (let r = 0; r < nreg; r++) {
+        meanGray[r] = gs[r] / gc[r];
         let l = 0;
-        while (l < t.length && rg[i] >= t[l]) l++;
-        data[i] = l;
+        while (l < t.length && meanGray[r] >= t[l]) l++;
+        band[r] = l;
       }
+      if (v.separate) {
+        band = separateShades(reg, sw, sh, lab, meanGray, band, shades, 10 * s.minAreaMm2 * seg * seg, v.minEdge ?? 6, v.separate);
+      }
+      const data = new Uint8Array(rg.length);
+      for (let i = 0; i < rg.length; i++) data[i] = band[idx[i]];
       const raw: LabelMap = { width: W, height: H, data, count: shades };
       const labels = cleanupLabels(cv, raw, s.minLineMm * pxPerMm, s.minAreaMm2 * pxPerMm * pxPerMm);
       const tolPx = 0.25 * s.minLineMm * pxPerMm;
@@ -114,6 +124,36 @@ it('regions', async () => {
       }
       const minAreaPx = 10 * s.minAreaMm2 * pxPerMm * pxPerMm;
       items.push(...traceOutlines(cv, labels, (l) => l > 0 && l < shades - 1, pxPerMm, s.minLineMm, tolPx, minAreaPx));
+      if (v.regionOutlines !== false) {
+        const bandOf = (r: number) => band[r];
+        const contours = (mask: Uint8Array) => {
+          const mat = new cv.Mat(sh, sw, cv.CV_8UC1);
+          mat.data.set(mask);
+          const cs = new cv.MatVector();
+          const hi = new cv.Mat();
+          cv.findContours(mat, cs, hi, cv.RETR_LIST, cv.CHAIN_APPROX_NONE);
+          const res: number[][] = [];
+          for (let i = 0; i < cs.size(); i++) {
+            const c = cs.get(i);
+            res.push(Array.from(c.data32S as Int32Array));
+            c.delete();
+          }
+          [mat, cs, hi].forEach((x) => x.delete());
+          return res;
+        };
+        const borders = sameShadeBorders(reg, sw, sh, 10 * s.minAreaMm2 * seg * seg, bandOf, contours, lab, v.minEdge ?? 0);
+        for (const b of borders) {
+          const pts = cv.matFromArray(b.points.length / 2, 1, cv.CV_32SC2, b.points);
+          const ap = new cv.Mat();
+          cv.approxPolyDP(pts, ap, 0.25 * s.minLineMm * seg, b.closed);
+          const flat = Array.from(ap.data32S as Int32Array);
+          pts.delete();
+          ap.delete();
+          const points: [number, number][] = [];
+          for (let i = 0; i + 1 < flat.length; i += 2) points.push([(flat[i] + 0.5) / seg, (flat[i + 1] + 0.5) / seg]);
+          if (points.length >= 2) items.push({ kind: 'stroke', points, widthMm: s.minLineMm, closed: b.closed });
+        }
+      }
       const layer: Layer = { id: 'sketch', name: 'Sketch', colorHex: '#000000', empty: false, items };
       const doc = composeDoc({ widthMm, heightMm, mirror: false, layers: [layer], registration: false });
       writeFileSync(join(out, `${photo}--${v.name}.svg`), toSvg(doc));
