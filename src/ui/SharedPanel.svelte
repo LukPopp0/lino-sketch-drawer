@@ -8,6 +8,15 @@
   type NumKey = 'printWidthMm' | 'detail' | 'brightness' | 'contrast' | 'gamma' | 'minLineMm' | 'minAreaMm2';
   type BoolKey = 'clahe' | 'outlines' | 'mirror';
 
+  /** Why the outline toggle has no effect, or undefined when it does. */
+  const outlineHint = $derived(
+    settings.mode === 'color'
+      ? 'Outlines are drawn in black and white mode only'
+      : settings.bw.shades < 3
+        ? 'Outlines border hatched shades; with 2 shades there are none'
+        : undefined,
+  );
+
   function setNum(key: NumKey, e: Event): void {
     void commitNumber(
       e,
@@ -80,11 +89,11 @@
     <span class="unit">mm<sup>2</sup></span>
   </div>
   <div class="checks">
-    <label title={settings.mode === 'color' ? 'Outlines are drawn in black and white mode only' : undefined}>
+    <label title={outlineHint}>
       <input
         type="checkbox"
         checked={settings.outlines}
-        disabled={settings.mode === 'color'}
+        disabled={outlineHint !== undefined}
         onchange={(e) => setBool('outlines', e)}
       />
       Outlines

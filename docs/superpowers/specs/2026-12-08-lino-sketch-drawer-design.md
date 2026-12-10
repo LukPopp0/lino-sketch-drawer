@@ -151,8 +151,10 @@ affects (cached intermediate results), debounced.
    - Outlines (optional, default on): borders between bands as lines of
      the minimum line width, to keep shapes readable. Each border is drawn
      once, by its darker side, and only by hatched shades (a solid black
-     fill already has a crisp edge). Regions smaller than 10 x the minimum
-     area get no outline, so textured areas do not print as a black mass.
+     fill already has a crisp edge). Contours enclosing less than 10 x the
+     minimum area (small regions, and small holes in a hatched region) get
+     no outline, so textured areas do not print as a black mass. With 2
+     shades there is no hatched shade, so there are no outlines.
      (Changed 2026-12-09; before, every region of every non-white band was
      outlined.)
    - Color mode: each color is a flat filled layer; no hatching.
